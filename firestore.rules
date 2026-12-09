@@ -1,0 +1,320 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function masuk() { return request.auth != null; }
+    function staf() {
+      return masuk() && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+    function peranStaf() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role;
+    }
+    function admin() { return staf() && peranStaf() == 'admin'; }
+
+    // Tanggal WIB (UTC+7) dari jam server, tanpa nol di depan, mis. 2026-12-8.
+    function hariIni() {
+      let t = request.time + duration.value(7, 'h');
+      return string(t.year()) + '-' + string(t.month()) + '-' + string(t.day());
+    }
+    // Staf sudah absen masuk hari ini dan belum absen pulang.
+    function sudahAbsen() {
+      let p = /databases/$(database)/documents/absensi/$(request.auth.uid + '_' + hariIni());
+      return exists(p) && !('keluarAt' in get(p).data);
+    }
+    // "08:30" menjadi menit sejak tengah malam.
+    function menitDari(s) { return int(s.split(':')[0]) * 60 + int(s.split(':')[1]); }
+    // Absen masuk dibuka 60 menit sebelum shift dan ditutup saat shift selesai (jam WIB dari server).
+    function jamAbsenSah() {
+      let sore = get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.get('shift', 'pagi') == 'sore';
+      let toko = get(/databases/$(database)/documents/settings/toko).data;
+      let mulai = menitDari(toko.get(sore ? 'soreMulai' : 'pagiMulai', sore ? '15:00' : '08:00'));
+      let selesai = menitDari(toko.get(sore ? 'soreSelesai' : 'pagiSelesai', sore ? '22:00' : '15:00'));
+      let t = request.time + duration.value(7, 'h');
+      let kini = t.hours() * 60 + t.minutes();
+      return kini >= mulai - 60 && (selesai <= mulai || kini <= selesai);
+    }
+    // Posisi di sekitar kedai (kotak kasar, sedikit lebih lebar dari lingkaran radius).
+    function dekatKedai(lat, lng) {
+      let t = get(/databases/$(database)/documents/settings/toko).data;
+      return t.keys().hasAll(['lat', 'lng', 'radius'])
+        && math.abs(lat - t.lat) <= t.radius / 111000.0 * 1.5
+        && math.abs(lng - t.lng) <= t.radius / 111000.0 * 1.5;
+    }
+
+    // Daftar staf: admin membaca semuanya, staf lain hanya dokumennya sendiri.
+    match /staff/{uid} {
+      allow read: if masuk() && (request.auth.uid == uid || admin());
+      allow create: if admin() && request.resource.data.role in ['admin', 'barista', 'waiter'];
+      allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shift']);
+      // tiap staf boleh mengganti nama tampilannya sendiri; peran, shift, dan nama pengguna tidak bisa diubah
+      allow update: if masuk() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nama'])
+        && request.resource.data.nama is string
+        && request.resource.data.nama.size() >= 2
+        && request.resource.data.nama.size() <= 40;
+      allow delete: if admin();
+    }
+
+    match /menu/{id} {
+      allow read: if true;
+      allow write: if admin();
+      // staf lain hanya boleh menandai habis dan menambah jumlah terjual
+      allow update: if staf()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['habis', 'terjual']);
+      // pelanggan menambah rating hanya lewat ulasan pesanannya sendiri: tepat satu ulasan baru,
+      // nilainya persis sama dengan tambahan rating, dan produk ini ada di ulasan itu.
+      allow update: if masuk()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ratingTotal', 'ratingJumlah', 'ratingOrderId'])
+        && request.resource.data.ratingJumlah == resource.data.get('ratingJumlah', 0) + 1
+        && !exists(/databases/$(database)/documents/reviews/$(request.resource.data.ratingOrderId))
+        && getAfter(/databases/$(database)/documents/reviews/$(request.resource.data.ratingOrderId)).data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/reviews/$(request.resource.data.ratingOrderId)).data.produkIds.hasAny([id])
+        && request.resource.data.ratingTotal == resource.data.get('ratingTotal', 0)
+             + getAfter(/databases/$(database)/documents/reviews/$(request.resource.data.ratingOrderId)).data.rating;
+    }
+
+    match /promos/{id} {
+      allow read: if masuk();
+      allow write: if admin();
+    }
+
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if admin();
+    }
+
+    // Poin tidak disimpan di sini; dihitung dari pesanan yang selesai.
+    match /users/{uid} {
+      allow read: if masuk() && (request.auth.uid == uid || staf());
+      allow create: if masuk() && request.auth.uid == uid;
+      allow update: if masuk() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['nama', 'telepon', 'alamat', 'notifikasi', 'favorit']);
+    }
+
+    // Tarif resmi dari settings/toko; angka bawaan sama dengan TOKO_AWAL di aplikasi.
+    function tarif(f, bawaan) {
+      let p = /databases/$(database)/documents/settings/toko;
+      return exists(p) ? get(p).data.get(f, bawaan) : bawaan;
+    }
+    // Hitungan potongan, sama dengan hitungDiskon di aplikasi.
+    function potongan(p, sub) {
+      let mentah = p.tipe == 'persen' ? math.round(sub * p.nilai / 100.0) : p.nilai;
+      let batas = p.tipe == 'persen' && p.get('maks', 0) > 0 && mentah > p.get('maks', 0) ? p.get('maks', 0) : mentah;
+      return batas > sub ? sub : batas;
+    }
+    // Tanpa kode: diskon harus 0. Dengan kode: promo aktif, minimal belanja terpenuhi, potongan persis,
+    // dan untuk promo sekali pakai, kunci pemakaiannya harus menunjuk ke pesanan ini.
+    function diskonSah(orderId) {
+      let kode = request.resource.data.get('kode', null);
+      return kode == null
+        ? request.resource.data.diskon == 0
+        : promoSah(get(/databases/$(database)/documents/promos/$(kode)).data, kode, orderId);
+    }
+    function promoSah(p, kode, orderId) {
+      return p.aktif == true
+        && request.resource.data.subtotal >= p.get('min', 0)
+        && request.resource.data.diskon == potongan(p, request.resource.data.subtotal)
+        && (p.get('sekali', true) == false
+            || getAfter(/databases/$(database)/documents/promoPakai/$(kode + '_' + request.auth.uid)).data.orderId == orderId);
+    }
+
+    match /orders/{id} {
+      // Pesanan meja, dan pesanan antar yang belum lunas, dari HP pelanggan belum boleh diracik
+      // sebelum waiter mengecek mejanya atau menelepon pemesannya.
+      function perluKonfirmasi() {
+        return (resource.data.metode == 'meja'
+              || (resource.data.metode == 'antar' && resource.data.get('lunas', false) == false))
+          && resource.data.get('sumber', 'pelanggan') != 'staf'
+          && !('dikonfirmasiOleh' in resource.data);
+      }
+      function berubahHanya(kunci) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(kunci);
+      }
+      function belumLunas() { return resource.data.get('lunas', false) == false; }
+
+      function dari() { return resource.data.status; }
+      function ke() { return request.resource.data.status; }
+      function geser(a, b) { return dari() == a && ke() == b; }
+      function oleh(f) { return request.resource.data[f].uid == request.auth.uid; }
+
+      // Staf (selain admin) hanya boleh menyentuh status dan jejak pengerjaan, bukan harga atau isi pesanan.
+      function hanyaJejak() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'diracikOleh', 'diracikAt', 'siapOleh', 'siapAt', 'diantarOleh', 'diantarAt',
+          'selesaiOleh', 'selesaiAt', 'ditolakOleh', 'ditolakAt', 'alasanTolak'
+        ]);
+      }
+      // Setiap perubahan status wajib mencatat akun yang sedang login sebagai pelaku.
+      function jejakSah() {
+        return (ke() == 'diracik' && oleh('diracikOleh'))
+          || (ke() == 'siap' && oleh('siapOleh'))
+          || (ke() == 'diantar' && oleh('diantarOleh'))
+          || (ke() == 'selesai' && oleh('selesaiOleh'))
+          || (ke() == 'dibatalkan' && oleh('ditolakOleh')
+              && request.resource.data.alasanTolak is string
+              && request.resource.data.alasanTolak.size() > 0);
+      }
+      function giliranBarista() {
+        return (geser('diterima', 'diracik') && !perluKonfirmasi())
+          || geser('diracik', 'siap')
+          || (resource.data.metode == 'ambil' && geser('siap', 'selesai'))
+          || ((dari() == 'diterima' || dari() == 'diracik') && ke() == 'dibatalkan');
+      }
+      function giliranWaiter() {
+        return (resource.data.metode != 'ambil' && geser('siap', 'diantar'))
+          || geser('diantar', 'selesai')
+          || (resource.data.metode == 'ambil' && geser('siap', 'selesai'))
+          // waiter menolak pesanan meja yang ternyata tidak ada orangnya
+          || (perluKonfirmasi() && geser('diterima', 'dibatalkan'));
+      }
+
+      allow create: if masuk()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'diterima'
+        // kedai tutup: tidak ada pesanan baru, dari pelanggan maupun waiter
+        && tarif('buka', true) == true
+        && request.resource.data.waktu == request.time
+        && request.resource.data.metode in ['ambil', 'antar', 'meja']
+        && (request.resource.data.metode != 'meja'
+            || (request.resource.data.meja is int
+                && request.resource.data.meja >= 1
+                && request.resource.data.meja <= 100))
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 30
+        && request.resource.data.subtotal > 0
+        // status bayar, konfirmasi, dan jejak pengerjaan tidak boleh ikut dikirim saat membuat pesanan
+        && !request.resource.data.keys().hasAny(['lunas', 'lunasOleh', 'lunasAt', 'dikonfirmasiOleh',
+             'dikonfirmasiAt', 'diracikOleh', 'siapOleh', 'diantarOleh', 'selesaiOleh', 'rating'])
+        && request.resource.data.layanan == tarif('layanan', 1000)
+        && request.resource.data.ongkir == (request.resource.data.metode == 'antar' ? tarif('ongkir', 8000) : 0)
+        && diskonSah(id)
+        // pesanan antar wajib punya nomor yang bisa dihubungi
+        && (request.resource.data.metode != 'antar'
+            || request.resource.data.telepon.matches('^[+]?[0-9]{9,15}$'))
+        && request.resource.data.total == request.resource.data.subtotal
+             - request.resource.data.diskon
+             + request.resource.data.layanan
+             + request.resource.data.ongkir
+        && request.resource.data.poin == math.floor(request.resource.data.total / 1000)
+        // pesanan buatan staf (waiter) hanya boleh dibuat oleh staf yang sedang absen
+        && (request.resource.data.get('sumber', 'pelanggan') != 'staf'
+            || (staf() && sudahAbsen() && request.resource.data.dibuatOleh.uid == request.auth.uid));
+
+      allow read: if masuk() && (resource.data.uid == request.auth.uid || staf());
+
+      allow update:
+        // admin bebas mengoreksi
+        if admin()
+        // barista dan waiter: hanya perpindahan status bagiannya, dan hanya saat sedang absen
+        || (staf() && hanyaJejak() && jejakSah() && sudahAbsen()
+            // pesanan yang uangnya sudah diterima hanya boleh dibatalkan admin
+            && (ke() != 'dibatalkan' || belumLunas())
+            && ((peranStaf() == 'barista' && giliranBarista())
+                || (peranStaf() == 'waiter' && giliranWaiter())))
+        // waiter yang sedang absen mengonfirmasi pesanan meja
+        || (staf() && peranStaf() == 'waiter' && sudahAbsen() && perluKonfirmasi() && dari() == 'diterima'
+            && berubahHanya(['dikonfirmasiOleh', 'dikonfirmasiAt'])
+            && oleh('dikonfirmasiOleh')
+            && request.resource.data.dikonfirmasiAt == request.time)
+        // staf yang sedang absen mencatat uang sudah diterima; pembatalannya hanya oleh admin
+        || (staf() && sudahAbsen() && dari() != 'dibatalkan' && belumLunas()
+            && berubahHanya(['lunas', 'lunasOleh', 'lunasAt'])
+            && request.resource.data.lunas == true
+            && oleh('lunasOleh')
+            && request.resource.data.lunasAt == request.time)
+        // pelanggan: batalkan saat masih Diterima, atau beri rating setelah selesai
+        || (masuk() && resource.data.uid == request.auth.uid
+            && ((geser('diterima', 'dibatalkan') && belumLunas()
+                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+                || (dari() == 'selesai'
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating'])
+                    && request.resource.data.rating is int
+                    && request.resource.data.rating >= 1
+                    && request.resource.data.rating <= 5)));
+
+      allow delete: if false;
+    }
+
+    // Absensi staf: masuk dan pulang harus di sekitar kedai, dengan jam server.
+    // Absen pulang baru bisa setelah shift selesai; pas di jamnya juga boleh (jam WIB dari server).
+    function jamPulangSah() {
+      let sore = get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.get('shift', 'pagi') == 'sore';
+      let toko = get(/databases/$(database)/documents/settings/toko).data;
+      let mulai = menitDari(toko.get(sore ? 'soreMulai' : 'pagiMulai', sore ? '15:00' : '08:00'));
+      let selesai = menitDari(toko.get(sore ? 'soreSelesai' : 'pagiSelesai', sore ? '22:00' : '15:00'));
+      let t = request.time + duration.value(7, 'h');
+      return selesai <= mulai || t.hours() * 60 + t.minutes() >= selesai;
+    }
+
+    match /absensi/{id} {
+      allow read: if staf() && (resource.data.uid == request.auth.uid || admin());
+      allow create: if staf()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.auth.uid + '_' + hariIni()
+        && request.resource.data.tanggal == hariIni()
+        && request.resource.data.masukAt == request.time
+        && jamAbsenSah()
+        && dekatKedai(request.resource.data.masukLat, request.resource.data.masukLng);
+      allow update: if staf()
+        && resource.data.uid == request.auth.uid
+        && !('keluarAt' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['keluarAt', 'keluarLat', 'keluarLng', 'keluarJarak'])
+        && request.resource.data.keluarAt == request.time
+        && jamPulangSah()
+        && dekatKedai(request.resource.data.keluarLat, request.resource.data.keluarLng);
+      allow delete: if admin();
+    }
+
+    // Cek kas: hanya admin yang mencatat; staf membaca catatan yang menyebut dirinya.
+    // Sesudah disimpan, angkanya tidak bisa diubah; hanya status ganti rugi.
+    match /kas/{id} {
+      allow read: if staf() && (admin() || request.auth.uid in resource.data.uids);
+      allow create, delete: if admin();
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sudahBayar']);
+    }
+
+    // Penanda satu akun sudah memakai satu kode promo.
+    match /promoPakai/{id} {
+      allow read: if masuk() && (resource.data.uid == request.auth.uid || staf());
+      allow create: if masuk()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.kode + '_' + request.auth.uid;
+      allow update: if false;
+      allow delete: if staf()
+        || (masuk() && resource.data.uid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/orders/$(resource.data.orderId)).data.status == 'dibatalkan');
+    }
+
+    // Ulasan: satu per pesanan, hanya dari pemilik pesanan yang sudah selesai.
+    match /reviews/{id} {
+      // Rules tidak bisa memetakan daftar, jadi item pesanan (paling banyak 30) dibaca satu per satu.
+      function idProduk(items, i) { return items.size() > i ? items[i].get('produkId', '') : ''; }
+      function produkDibeli(items) {
+        return request.resource.data.produkIds.hasOnly([
+          idProduk(items, 0), idProduk(items, 1), idProduk(items, 2), idProduk(items, 3), idProduk(items, 4),
+          idProduk(items, 5), idProduk(items, 6), idProduk(items, 7), idProduk(items, 8), idProduk(items, 9),
+          idProduk(items, 10), idProduk(items, 11), idProduk(items, 12), idProduk(items, 13), idProduk(items, 14),
+          idProduk(items, 15), idProduk(items, 16), idProduk(items, 17), idProduk(items, 18), idProduk(items, 19),
+          idProduk(items, 20), idProduk(items, 21), idProduk(items, 22), idProduk(items, 23), idProduk(items, 24),
+          idProduk(items, 25), idProduk(items, 26), idProduk(items, 27), idProduk(items, 28), idProduk(items, 29)
+        ]);
+      }
+
+      allow read: if masuk();
+      allow create: if masuk()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.orderId
+        && get(/databases/$(database)/documents/orders/$(id)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(id)).data.status == 'selesai'
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        // hanya produk yang memang ada di pesanan itu yang boleh dinilai
+        && request.resource.data.produkIds is list
+        && produkDibeli(get(/databases/$(database)/documents/orders/$(id)).data.items);
+      allow update, delete: if false;
+    }
+  }
+}
