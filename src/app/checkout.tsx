@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ikon, NamaIkon } from '../components/Ikon';
@@ -16,7 +16,8 @@ import { useMenu, useMenuStore } from '../store/menu';
 import { useToko } from '../store/toko';
 import { useAuth } from '../store/auth';
 import { hitungSubtotal, useCart } from '../store/cart';
-import { Bayar, Metode, buatPesanan, usePesanan } from '../store/pesanan';
+import { GalatApi, bukaTautan, panggilApi } from '../lib/api';
+import { Bayar, Metode, usePesanan } from '../store/pesanan';
 import { useProfil } from '../store/profil';
 import { usePromo } from '../store/promo';
 import { C } from '../theme';
@@ -24,9 +25,7 @@ import { C } from '../theme';
 const JADWAL = ['Sekarang', '15 menit', '30 menit', '1 jam'];
 const MENIT = [0, 15, 30, 60];
 const BAYAR: { id: Bayar; label: string; sub: string; ikon: NamaIkon }[] = [
-  { id: 'qris', label: 'QRIS', sub: 'Scan dengan e-wallet atau m-banking', ikon: 'qr' },
-  { id: 'ewallet', label: 'E-Wallet', sub: 'GoPay, OVO, DANA, ShopeePay', ikon: 'wallet' },
-  { id: 'transfer', label: 'Transfer Bank', sub: 'BCA, BNI, Mandiri, BRI', ikon: 'bank' },
+  { id: 'online', label: 'Bayar online', sub: 'QRIS, e-wallet, atau transfer bank lewat Midtrans', ikon: 'qr' },
   { id: 'tunai', label: 'Tunai', sub: 'Bayar di kasir atau ke kurir', ikon: 'cash' },
 ];
 
@@ -61,7 +60,7 @@ export default function Checkout() {
   const [meja, setMeja] = useState<number | null>(null);
   const [alamat, setAlamat] = useState(profil.alamat);
   const [jadwal, setJadwal] = useState(0);
-  const [bayar, setBayar] = useState<Bayar>('qris');
+  const [bayar, setBayar] = useState<Bayar>('tunai');
   const [catatan, setCatatan] = useState('');
   const [gagal, setGagal] = useState(false);
   const [telepon, setTelepon] = useState(profil.telepon);
@@ -132,41 +131,43 @@ export default function Checkout() {
     }
     setKirim(true);
     try {
-      const id = await buatPesanan({
-        uid: user.uid,
-        namaPelanggan: profil.nama || user.displayName || '',
-        telepon: metode === 'antar' ? nomor : profil.telepon,
-        items,
-        subtotal: sub,
-        diskon,
-        ongkir,
-        layanan: toko.layanan,
-        total,
+      const hasil = await panggilApi<{ id: string; total: number; redirectUrl?: string }>('/api/pesan', {
+        items: itemsMentah.map((i) => ({
+          produkId: i.produkId,
+          nama: i.nama,
+          // keranjang lama belum menyimpan ukuran dan suhu sebagai angka
+          besar: i.besar ?? i.ukuran.startsWith('Large'),
+          panas: i.panas ?? i.opsi.includes('Panas'),
+          gula: i.gula,
+          bahan: i.bahan,
+          jumlah: i.jumlah,
+          catatan: i.catatan,
+        })),
         metode,
-        meja: metode === 'meja' ? (meja ?? undefined) : undefined,
-        alamat:
-          metode === 'antar'
-            ? alamat.trim()
-            : metode === 'meja'
-              ? `Meja ${meja}`
-              : `Ambil di Warkop Konco, ${toko.alamat}`,
-        jadwal: JADWAL[jadwal],
-        jadwalAt: Date.now() + MENIT[jadwal] * 60000,
+        meja: metode === 'meja' ? meja : undefined,
+        alamat: metode === 'antar' ? alamat.trim() : undefined,
+        telepon: metode === 'antar' ? nomor : undefined,
+        jadwal,
         bayar,
         catatan: catatan.trim(),
-        kode: promoDipakai ? (kode ?? undefined) : undefined,
-        promoKunci: kunciPromo,
-        poin,
+        kode: promoDipakai ? kode : undefined,
       });
+      const id = hasil.id;
       if (metode === 'antar') profil.setProfil({ alamat: alamat.trim(), telepon: nomor });
       clear();
       pakai(null);
       getar.selesai();
+      if (hasil.redirectUrl) {
+        // pembayaran online: pindah ke halaman bayar Midtrans, lalu kembali ke halaman pesanan
+        if (Platform.OS !== 'web') router.replace({ pathname: '/pesanan/[id]', params: { id } });
+        bukaTautan(hasil.redirectUrl);
+        return;
+      }
       router.replace({ pathname: '/pesanan/[id]', params: { id, baru: '1' } });
-    } catch {
+    } catch (e) {
       setKirim(false);
       getar.tolak();
-      tampil('Gagal mengirim pesanan. Cek koneksi lalu coba lagi.');
+      tampil(e instanceof GalatApi ? e.message : 'Gagal mengirim pesanan. Cek koneksi lalu coba lagi.');
     }
   };
 
@@ -241,7 +242,7 @@ export default function Checkout() {
         </Bagian>
 
         <Bagian judul="Pembayaran" i={2}>
-          {BAYAR.map((b) => {
+          {BAYAR.filter((b) => b.id !== 'online' || toko.bayarOnline).map((b) => {
             const on = bayar === b.id;
             return (
               <Tekan key={b.id} skala={0.98} onPress={() => { getar.pilih(); setBayar(b.id); }} style={[styles.bayar, on && styles.bayarOn]}>

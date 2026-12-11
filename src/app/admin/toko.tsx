@@ -229,6 +229,18 @@ export default function Toko() {
       </Animated.View>
       )}
 
+      <Animated.View entering={FadeInDown.delay(150).duration(200)}>
+        <Kartu style={s.buka}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.bukaJudul}>Pembayaran online</Text>
+            <Text style={s.bukaSub}>
+              {toko.bayarOnline ? 'Pembeli bisa bayar lewat Midtrans.' : 'Mati. Nyalakan setelah kunci Midtrans dipasang di Vercel.'}
+            </Text>
+          </View>
+          <Switch value={!!toko.bayarOnline} onValueChange={(v) => tulis({ bayarOnline: v }, v ? 'Pembayaran online dibuka' : 'Pembayaran online ditutup')} trackColor={{ true: C.hijauGaris, false: '#D9D5CE' }} thumbColor="#fff" />
+        </Kartu>
+      </Animated.View>
+
       <Animated.View entering={FadeInDown.delay(220).duration(200)}>
         <Tombol
           tipe="bahaya"

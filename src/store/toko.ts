@@ -16,6 +16,7 @@ export type Toko = {
   soreSelesai: string;
   alamat: string;
   jam: string;
+  bayarOnline?: boolean; // pembayaran online (Midtrans) dibuka admin setelah kunci server dipasang
 };
 
 export const TOKO_AWAL: Toko = {
@@ -30,6 +31,7 @@ export const TOKO_AWAL: Toko = {
   soreSelesai: '22:00',
   alamat: 'Jl. Merdeka No. 7',
   jam: '08.00 - 22.00',
+  bayarOnline: false,
 };
 
 export const useToko = create<Toko>(() => TOKO_AWAL);

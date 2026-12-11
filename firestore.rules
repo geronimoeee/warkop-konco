@@ -82,6 +82,14 @@ service cloud.firestore {
       allow write: if admin();
     }
 
+    // Bahan racik yang habis: barista dan waiter ikut boleh menandai, tetapi hanya daftar "habis".
+    match /settings/bahan {
+      allow create, update: if staf()
+        && request.resource.data.keys().hasOnly(['habis'])
+        && request.resource.data.habis is list
+        && request.resource.data.habis.size() <= 80;
+    }
+
     // Poin tidak disimpan di sini; dihitung dari pesanan yang selesai.
     match /users/{uid} {
       allow read: if masuk() && (request.auth.uid == uid || staf());
@@ -119,11 +127,12 @@ service cloud.firestore {
     }
 
     match /orders/{id} {
-      // Pesanan meja, dan pesanan antar yang belum lunas, dari HP pelanggan belum boleh diracik
-      // sebelum waiter mengecek mejanya atau menelepon pemesannya.
+      // Pesanan meja, dan pesanan antar yang belum lunas (bukan bayar online), dari HP pelanggan belum
+      // boleh diracik sebelum waiter mengecek mejanya atau menelepon pemesannya.
       function perluKonfirmasi() {
         return (resource.data.metode == 'meja'
-              || (resource.data.metode == 'antar' && resource.data.get('lunas', false) == false))
+              || (resource.data.metode == 'antar' && resource.data.get('lunas', false) == false
+                  && resource.data.get('online', false) == false))
           && resource.data.get('sumber', 'pelanggan') != 'staf'
           && !('dikonfirmasiOleh' in resource.data);
       }
@@ -131,6 +140,10 @@ service cloud.firestore {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(kunci);
       }
       function belumLunas() { return resource.data.get('lunas', false) == false; }
+      // Pesanan bayar online baru boleh diracik setelah Midtrans mengabarkan lunas (ditulis server).
+      function bisaDiracik() {
+        return resource.data.get('online', false) == false || resource.data.get('lunas', false) == true;
+      }
 
       function dari() { return resource.data.status; }
       function ke() { return request.resource.data.status; }
@@ -155,7 +168,7 @@ service cloud.firestore {
               && request.resource.data.alasanTolak.size() > 0);
       }
       function giliranBarista() {
-        return (geser('diterima', 'diracik') && !perluKonfirmasi())
+        return (geser('diterima', 'diracik') && !perluKonfirmasi() && bisaDiracik())
           || geser('diracik', 'siap')
           || (resource.data.metode == 'ambil' && geser('siap', 'selesai'))
           || ((dari() == 'diterima' || dari() == 'diracik') && ke() == 'dibatalkan');
@@ -168,7 +181,10 @@ service cloud.firestore {
           || (perluKonfirmasi() && geser('diterima', 'dibatalkan'));
       }
 
-      allow create: if masuk()
+      // Pesanan pelanggan dibuat oleh server (/api/pesan), yang menghitung ulang harganya. Dari HP
+      // hanya waiter yang sedang absen yang boleh membuat pesanan langsung, untuk pesanan di meja.
+      allow create: if staf()
+        && request.resource.data.get('sumber', 'pelanggan') == 'staf'
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'diterima'
         // kedai tutup: tidak ada pesanan baru, dari pelanggan maupun waiter
@@ -184,7 +200,8 @@ service cloud.firestore {
         && request.resource.data.subtotal > 0
         // status bayar, konfirmasi, dan jejak pengerjaan tidak boleh ikut dikirim saat membuat pesanan
         && !request.resource.data.keys().hasAny(['lunas', 'lunasOleh', 'lunasAt', 'dikonfirmasiOleh',
-             'dikonfirmasiAt', 'diracikOleh', 'siapOleh', 'diantarOleh', 'selesaiOleh', 'rating'])
+             'dikonfirmasiAt', 'diracikOleh', 'siapOleh', 'diantarOleh', 'selesaiOleh', 'rating',
+             'online', 'midtrans'])
         && request.resource.data.layanan == tarif('layanan', 1000)
         && request.resource.data.ongkir == (request.resource.data.metode == 'antar' ? tarif('ongkir', 8000) : 0)
         && diskonSah(id)
@@ -218,6 +235,7 @@ service cloud.firestore {
             && request.resource.data.dikonfirmasiAt == request.time)
         // staf yang sedang absen mencatat uang sudah diterima; pembatalannya hanya oleh admin
         || (staf() && sudahAbsen() && dari() != 'dibatalkan' && belumLunas()
+            && resource.data.get('online', false) == false
             && berubahHanya(['lunas', 'lunasOleh', 'lunasAt'])
             && request.resource.data.lunas == true
             && oleh('lunasOleh')

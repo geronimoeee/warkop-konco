@@ -214,7 +214,7 @@ export default function AdminMenu() {
       </View>
 
       {lihat === 'bahan' ? (
-        <StokBahan cari={cari} admin={admin} />
+        <StokBahan cari={cari} />
       ) : (
       <FlatList
         data={daftar.filter((p) => p.nama.toLowerCase().includes(cari.trim().toLowerCase()))}

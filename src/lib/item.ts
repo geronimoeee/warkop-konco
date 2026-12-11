@@ -16,6 +16,10 @@ export function itemDefault(p: Produk, panas = false): ItemBaru {
     ukuran: minum ? 'Reguler · 350 ml' : '',
     opsi: minum ? [p.bentuk === 'mug' || (panas && duaSuhu(p)) ? 'Panas' : 'Dingin', 'Gula normal'] : [],
     catatan: '',
+    bahan: [],
+    besar: false,
+    panas: minum && (p.bentuk === 'mug' || (panas && duaSuhu(p))),
+    gula: 2,
   };
 }
 

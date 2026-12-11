@@ -311,6 +311,9 @@ export function useGelas() {
       opsi: [panas ? 'Panas' : 'Dingin', ...dipilih.map((id) => cariBahan(id).label)],
       catatan: '',
       bahan: dipilih,
+      besar: ukuran === 1,
+      panas,
+      gula: 2,
     });
     // urutan: tutup turun, gelas mengenyal, melayang melengkung ke keranjang, lalu percikan
     tutup.value = withTiming(1, { duration: 320, easing: Easing.out(Easing.back(1.3)) });

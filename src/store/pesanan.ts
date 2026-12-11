@@ -17,7 +17,7 @@ import type { ItemKeranjang } from './cart';
 import { useMenuStore } from './menu';
 
 export type Metode = 'ambil' | 'antar' | 'meja';
-export type Bayar = 'qris' | 'ewallet' | 'transfer' | 'tunai';
+export type Bayar = 'qris' | 'ewallet' | 'transfer' | 'online' | 'tunai';
 export type Status = 'diterima' | 'diracik' | 'siap' | 'diantar' | 'selesai' | 'dibatalkan';
 
 // Siapa yang mengerjakan sebuah langkah, dicatat saat status berubah.
@@ -54,6 +54,8 @@ export type Pesanan = {
   lunas?: boolean; // uang sudah diterima, dicatat staf
   lunasOleh?: Aktor;
   lunasAt?: unknown;
+  online?: boolean; // dibayar lewat Midtrans; lunasnya dicatat server
+  midtrans?: { orderId: string; redirectUrl: string; kadaluarsa: number; status?: string };
   dikonfirmasiOleh?: Aktor; // waiter sudah mengecek meja
   dikonfirmasiAt?: unknown;
   diracikOleh?: Aktor;
@@ -161,10 +163,13 @@ export async function ubahStatus(o: Pesanan, status: Status, aktor: Aktor, alasa
 
 // Pesanan meja, dan antar yang belum lunas, menunggu waiter mengonfirmasi dulu (sama dengan Rules).
 export const perluKonfirmasi = (o: Pesanan) =>
-  (o.metode === 'meja' || (o.metode === 'antar' && !o.lunas)) &&
+  (o.metode === 'meja' || (o.metode === 'antar' && !o.lunas && !o.online)) &&
   o.sumber !== 'staf' &&
   !o.dikonfirmasiOleh &&
   o.status === 'diterima';
+
+// Pesanan bayar online yang uangnya belum masuk: belum boleh diracik.
+export const menungguBayar = (o: Pesanan) => !!o.online && !o.lunas && o.status === 'diterima';
 
 export const belumBayar = (o: Pesanan) => !o.lunas && o.status !== 'dibatalkan';
 

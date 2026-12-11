@@ -17,9 +17,10 @@ import { useToast } from '../../components/Toast';
 import { Atas, Baris, Kartu, Kosong, Tekan, Tombol } from '../../components/ui';
 import { getar } from '../../haptics';
 import { jam, mmss, rupiah, tanggal } from '../../lib/format';
+import { bukaTautan, panggilApi } from '../../lib/api';
 import { useSekarang } from '../../lib/waktu';
 import { useCart } from '../../store/cart';
-import { batalkan as batal, indeksStatus, perluKonfirmasi, sisaDetik, tahapDari, usePesanan } from '../../store/pesanan';
+import { batalkan as batal, indeksStatus, menungguBayar, perluKonfirmasi, sisaDetik, tahapDari, usePesanan } from '../../store/pesanan';
 import { kirimUlasan } from '../../store/ulasan';
 import { C } from '../../theme';
 
@@ -109,7 +110,7 @@ function Info({ ikon, l, r }: { ikon: 'store' | 'bike' | 'clock' | 'wallet' | 'e
 const SUB_AMBIL = ['Kedai menerima pesananmu', 'Barista sedang meracik', 'Pesananmu siap, ambil di kasir', 'Selamat menikmati'];
 const SUB_ANTAR = ['Kedai menerima pesananmu', 'Barista sedang meracik', 'Kurir menuju alamatmu', 'Pesanan sudah sampai'];
 const SUB_MEJA = ['Kedai menerima pesananmu', 'Barista sedang meracik', 'Pesananmu diantar ke mejamu', 'Selamat menikmati'];
-const BAYAR_LABEL = { qris: 'QRIS', ewallet: 'E-Wallet', transfer: 'Transfer Bank', tunai: 'Tunai' };
+const BAYAR_LABEL = { qris: 'QRIS', ewallet: 'E-Wallet', transfer: 'Transfer Bank', online: 'Bayar online', tunai: 'Tunai' };
 
 export default function DetailPesanan() {
   const { id, baru } = useLocalSearchParams<{ id: string; baru?: string }>();
@@ -129,6 +130,17 @@ export default function DetailPesanan() {
     return () => clearTimeout(t);
   }, [baru, centang]);
   const stCentang = useAnimatedStyle(() => ({ transform: [{ scale: centang.value }] }));
+
+  // Pesanan bayar online yang belum lunas: minta server membaca status dari Midtrans, sebagai
+  // cadangan kalau pemberitahuan dari Midtrans terlambat. Lunasnya sendiri datang lewat Firestore.
+  const perluCek = !!o && menungguBayar(o);
+  useEffect(() => {
+    if (!perluCek || !id) return;
+    const cek = () => panggilApi('/api/cek-bayar', { id }).catch(() => undefined);
+    cek();
+    const t = setInterval(cek, 8000);
+    return () => clearInterval(t);
+  }, [perluCek, id]);
 
   if (!o) {
     return (
@@ -154,7 +166,7 @@ export default function DetailPesanan() {
 
   const pesanLagi = () => {
     o.items.forEach((i) =>
-      add({ produkId: i.produkId, nama: i.nama, harga: i.harga, ukuran: i.ukuran, opsi: i.opsi, catatan: i.catatan, tambahan: i.tambahan, jumlah: i.jumlah }),
+      add({ produkId: i.produkId, nama: i.nama, harga: i.harga, ukuran: i.ukuran, opsi: i.opsi, catatan: i.catatan, tambahan: i.tambahan, bahan: i.bahan, besar: i.besar, panas: i.panas, gula: i.gula, jumlah: i.jumlah }),
     );
     getar.selesai();
     tampil('Pesanan dimasukkan ke keranjang');
@@ -176,6 +188,18 @@ export default function DetailPesanan() {
               <Text style={styles.suksesJudul}>Pesanan diterima!</Text>
               <Text style={styles.suksesSub}>{o.poin} poin masuk setelah pesanan selesai</Text>
             </View>
+          </Animated.View>
+        )}
+
+        {menungguBayar(o) && (
+          <Animated.View entering={FadeInDown.duration(200)}>
+            <Kartu style={{ gap: 10 }}>
+              <Text style={styles.bagian}>Menunggu pembayaran</Text>
+              <Text style={{ fontSize: 13, color: C.abu2, lineHeight: 19 }}>
+                Pesananmu baru diracik setelah pembayaran masuk. Halaman ini otomatis berubah begitu lunas.
+              </Text>
+              {!!o.midtrans?.redirectUrl && <Tombol label="Bayar sekarang" onPress={() => bukaTautan(o.midtrans!.redirectUrl)} />}
+            </Kartu>
           </Animated.View>
         )}
 

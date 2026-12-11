@@ -1,7 +1,7 @@
 // Tambahan untuk minuman dari menu: isian, pemanis, dan topping. Daftarnya sama dengan layar Racik.
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { BAHAN, hargaTambahan, labelTambahan, type Bahan, type BahanId } from '../data';
+import { BAHAN, hargaTambahan, labelTambahan, penuhJenis, pesanBatas, type Bahan, type BahanId } from '../data';
 import { getar } from '../haptics';
 import { rupiah } from '../lib/format';
 import { C } from '../theme';
@@ -66,6 +66,11 @@ export function TambahanMenu({
                               if (kosong) {
                                 getar.tolak();
                                 tampil(`${labelTambahan(b)} sedang habis`);
+                                return;
+                              }
+                              if (!on && penuhJenis(dipilih, b.id)) {
+                                getar.tolak();
+                                tampil(pesanBatas(b.id));
                                 return;
                               }
                               getar.pilih();

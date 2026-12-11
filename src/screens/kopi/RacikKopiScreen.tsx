@@ -20,7 +20,7 @@ import Animated, {
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GelasKopi } from '../../components/Gelas';
-import { BAHAN, SELISIH_DINGIN, UKURAN, cariBahan, namaMinuman, rupiah, type Bahan } from '../../data';
+import { BAHAN, SELISIH_DINGIN, UKURAN, cariBahan, namaMinuman, penuhJenis, pesanBatas, rupiah, type Bahan } from '../../data';
 import { useBahanHabis } from '../../store/bahan';
 import { useCart } from '../../store/cart';
 import { useGelas } from './useGelas';
@@ -497,6 +497,7 @@ export default function RacikKopiScreen() {
                             const baruDipilih = !g.dipilih.includes(b.id);
                             // yang sudah terpilih tetap boleh dilepas
                             if (baruDipilih && bahanHabis.includes(b.id)) return setPetunjuk(`${b.label} sedang habis`);
+                            if (baruDipilih && penuhJenis(g.dipilih, b.id)) return setPetunjuk(pesanBatas(b.id));
                             if (!g.pilih(b.id)) setPetunjuk('Pilih isian dulu');
                             else if (b.jenis === 'manis' && baruDipilih && !g.berisi) setPetunjuk('Pemanis hanya di dasar. Pilih isian juga');
                           }}

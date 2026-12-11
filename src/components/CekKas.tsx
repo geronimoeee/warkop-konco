@@ -16,7 +16,7 @@ import {
   simpanKas,
   tandaiGanti,
 } from '../store/kas';
-import { Pesanan, waktuDari } from '../store/pesanan';
+import { Pesanan, usePesanan, waktuDari } from '../store/pesanan';
 import { useStaf } from '../store/staf';
 import { useToko } from '../store/toko';
 import { C } from '../theme';
@@ -91,6 +91,10 @@ function FormHitung({ terakhir }: { terakhir?: CatatanKas }) {
   const tunaiDaftar = pasti.filter((o) => o.bayar === 'tunai' && o.status !== 'dibatalkan');
   const tunai = tunaiDaftar.reduce((n, o) => n + o.total, 0);
   const seharusnya = angka(modal) + tunai - angka(keluar);
+  // pesanan tunai yang sudah selesai tetapi lupa ditandai lunas membuat kas terbaca lebih
+  const semua = usePesanan((st) => st.daftar);
+  const lupa = semua.filter((o) => o.bayar === 'tunai' && o.status === 'selesai' && !o.lunas && (waktuDari(o.selesaiAt) ?? 0) > sejak.toMillis());
+  const uangLupa = lupa.reduce((n, o) => n + o.total, 0);
   const terisi = fisik.replace(/\D/g, '') !== '';
   const selisih = terisi ? angka(fisik) - seharusnya : 0;
 
@@ -155,6 +159,11 @@ function FormHitung({ terakhir }: { terakhir?: CatatanKas }) {
         {terisi && (
           <Text style={[s.selisih, { color: selisih < 0 ? C.merah : C.hijau }]}>
             {selisih === 0 ? 'Pas' : selisih < 0 ? `Minus ${rupiah(-selisih)}` : `Lebih ${rupiah(selisih)}`}
+          </Text>
+        )}
+        {lupa.length > 0 && (
+          <Text style={[s.kecil, { color: C.merah, fontWeight: '700' }]}>
+            {lupa.length} pesanan tunai ({rupiah(uangLupa)}) sudah selesai tapi belum ditandai lunas. Tandai dulu di Antrean supaya hitungan pas.
           </Text>
         )}
         <Text style={s.kecil}>

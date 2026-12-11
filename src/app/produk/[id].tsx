@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
   FadeIn,
@@ -48,7 +48,7 @@ export default function Detail() {
   const tampil = useToast((s) => s.tampil);
 
   const minum = p ? adaOpsiMinuman(p) : false;
-  const suhuAda = useMemo(() => (!p ? [] : p.bentuk === 'mug' ? ['Panas'] : p.bisaPanas ? ['Dingin', 'Panas'] : ['Dingin']), [p]);
+  const suhuAda = !p ? [] : p.bentuk === 'mug' ? ['Panas'] : p.bisaPanas ? ['Dingin', 'Panas'] : ['Dingin'];
   const [suhu, setSuhu] = useState(0);
   const [ukuran, setUkuran] = useState(0);
   const [gula, setGula] = useState(2);
@@ -97,6 +97,9 @@ export default function Detail() {
       ukuran: minum ? `${UKURAN_PRODUK[ukuran].label} · ${UKURAN_PRODUK[ukuran].ml} ml` : '',
       opsi: minum ? [suhuAda[suhu], `Gula ${GULA[gula].toLowerCase()}`, ...tambahan.map(labelTambahan)] : [],
       bahan: tambahan.map((b) => b.id),
+      besar: minum && ukuran === 1,
+      panas: minum && panas,
+      gula,
       catatan: catatan.trim(),
       jumlah,
     });

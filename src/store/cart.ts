@@ -11,7 +11,10 @@ export type ItemKeranjang = {
   opsi: string[];
   catatan: string;
   tambahan?: number; // selisih harga dari harga menu (ukuran dan topping)
-  bahan?: string[]; // id bahan dan topping, untuk memeriksa yang sedang habis
+  bahan?: string[]; // id bahan dan topping; server menghitung harganya dari sini
+  besar?: boolean;
+  panas?: boolean;
+  gula?: number;
   jumlah: number;
 };
 

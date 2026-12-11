@@ -59,7 +59,7 @@ function KartuPesanan({ o, sekarang, i }: { o: Pesanan; sekarang: number; i: num
                 hitSlop={8}
                 onPress={() => {
                   o.items.forEach((x) =>
-                    add({ produkId: x.produkId, nama: x.nama, harga: x.harga, ukuran: x.ukuran, opsi: x.opsi, catatan: x.catatan, tambahan: x.tambahan, bahan: x.bahan, jumlah: x.jumlah }),
+                    add({ produkId: x.produkId, nama: x.nama, harga: x.harga, ukuran: x.ukuran, opsi: x.opsi, catatan: x.catatan, tambahan: x.tambahan, bahan: x.bahan, besar: x.besar, panas: x.panas, gula: x.gula, jumlah: x.jumlah }),
                   );
                   getar.selesai();
                   tampil('Dimasukkan ke keranjang');

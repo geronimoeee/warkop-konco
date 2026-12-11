@@ -97,6 +97,23 @@ const HARGA_TAMBAHAN: Partial<Record<BahanId, number>> = { espresso: 5000, oat: 
 export const hargaTambahan = (b: Bahan) => HARGA_TAMBAHAN[b.id] ?? b.harga;
 export const labelTambahan = (b: Bahan) => (b.id === 'espresso' ? 'Extra shot' : b.label);
 
+// Batas per gelas, dipakai layar Racik, halaman menu, dan server yang menghitung pesanan.
+export const BATAS_BAHAN = { isian: 3, manis: 3, topping: 5 } as const;
+const NAMA_JENIS = { isian: 'isian', manis: 'pemanis', topping: 'topping' } as const;
+export const penuhJenis = (ids: BahanId[], baru: BahanId) => {
+  const j = cariBahan(baru).jenis;
+  return ids.filter((x) => cariBahan(x).jenis === j).length >= BATAS_BAHAN[j];
+};
+export const pesanBatas = (baru: BahanId) => `Maksimal ${BATAS_BAHAN[cariBahan(baru).jenis]} ${NAMA_JENIS[cariBahan(baru).jenis]} per gelas`;
+// null kalau boleh; kalau tidak, kalimat untuk pengguna
+export const periksaBatas = (ids: BahanId[]) => {
+  for (const id of ids) {
+    const j = cariBahan(id).jenis;
+    if (ids.filter((x) => cariBahan(x).jenis === j).length > BATAS_BAHAN[j]) return pesanBatas(id);
+  }
+  return null;
+};
+
 export const adaIsian = (ids: BahanId[]) => ids.some((id) => cariBahan(id).jenis === 'isian');
 
 // Bahan cair, urut dari dasar gelas ke atas.

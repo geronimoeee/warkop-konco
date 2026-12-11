@@ -20,6 +20,7 @@ import {
   belumBayar,
   konfirmasiMeja,
   labelMetode,
+  menungguBayar,
   perluKonfirmasi,
   tandaiLunas,
   ubahStatus,
@@ -54,7 +55,7 @@ const cocok = (o: Pesanan, f: FilterId) => {
   return o.status === f;
 };
 
-const BAYAR = { qris: 'QRIS', ewallet: 'E-Wallet', transfer: 'Transfer', tunai: 'Tunai' };
+const BAYAR = { qris: 'QRIS', ewallet: 'E-Wallet', transfer: 'Transfer', online: 'Online', tunai: 'Tunai' };
 const ALASAN = ['Menu habis', 'Kedai sedang sibuk atau tutup', 'Pesanan tidak jelas', 'Lainnya'];
 
 type Aksi = { ke: Status; label: string; konfirmasi?: boolean };
@@ -66,6 +67,7 @@ function aksiUntuk(o: Pesanan, peran: Peran): Aksi | undefined {
   const waiter = peran === 'waiter' || admin;
   switch (o.status) {
     case 'diterima':
+      if (menungguBayar(o)) return undefined;
       if (perluKonfirmasi(o)) {
         const label = o.metode === 'antar' ? 'Sudah ditelepon' : 'Meja sudah dicek';
         return waiter ? { ke: 'diterima', label, konfirmasi: true } : undefined;
@@ -334,6 +336,13 @@ function KartuAntrean({ o, sekarang, peran }: { o: Pesanan; sekarang: number; pe
               </Pressable>
             </View>
           )
+        )}
+
+        {menungguBayar(o) && (
+          <View style={s.jadwal}>
+            <Ikon n="wallet" size={14} color={C.coklat} />
+            <Text style={s.jadwalTeks}>Menunggu pembayaran online dari pembeli. Belum boleh diracik.</Text>
+          </View>
         )}
 
         {perluKonfirmasi(o) && (
