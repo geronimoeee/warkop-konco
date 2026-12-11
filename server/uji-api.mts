@@ -15,10 +15,15 @@ const { hitungHarga } = await import('../src/data');
 const { default: pesan } = await import('../api/pesan');
 const { default: webhook } = await import('../api/midtrans');
 const { default: cek } = await import('../api/cek-bayar');
+const { default: batal } = await import('../api/batal');
 const db = dbAdmin();
 
 // ---- Midtrans palsu
 const status = new Map<string, Record<string, string>>();
+const snapDimatikan: string[] = [];
+const snapBandel = new Set<string>(); // halaman bayar yang gagal dimatikan
+const gangguan = new Set<string>(); // Midtrans membalas galat untuk pesanan ini
+let bolehBatalTransaksi = false;
 const snapMasuk: { auth?: string; body?: { transaction_details: { order_id: string; gross_amount: number } } }[] = [];
 const palsu = createServer((q, r) => {
   let data = '';
@@ -31,7 +36,28 @@ const palsu = createServer((q, r) => {
       r.statusCode = 201;
       return r.end(JSON.stringify({ token: `tok-${body.transaction_details.order_id}`, redirect_url: `https://bayar.test/${body.transaction_details.order_id}` }));
     }
+    const matikan = q.method === 'POST' && q.url?.match(/^\/snap\/v1\/transactions\/([^/]+)\/cancel$/);
+    if (matikan) {
+      const token = decodeURIComponent(matikan[1]);
+      if (snapBandel.has(token)) {
+        r.statusCode = 400;
+        return r.end(JSON.stringify({ error_messages: ['Transaction is on progress'] }));
+      }
+      snapDimatikan.push(token);
+      return r.end(JSON.stringify({ canceled_at: new Date().toISOString() }));
+    }
     const id = decodeURIComponent((q.url ?? '').split('/')[2] ?? '');
+    if (gangguan.has(id)) {
+      r.statusCode = 502;
+      return r.end('<html>Bad Gateway</html>');
+    }
+    if (q.method === 'POST' && q.url?.endsWith('/cancel')) {
+      if (!bolehBatalTransaksi) {
+        r.statusCode = 401;
+        return r.end(JSON.stringify({ status_code: '401' }));
+      }
+      return r.end(JSON.stringify({ status_code: '200', transaction_status: 'cancel' }));
+    }
     r.end(JSON.stringify(status.get(id) ?? { status_code: '404', status_message: 'Transaction doesn\'t exist.' }));
   });
 });
@@ -265,14 +291,14 @@ cekIni('akun biasa bukan staf ditolak', staf.kode === 403, staf);
 await selesaikan(u2.uid);
 r = await panggil(pesan, pes([item()], { bayar: 'online' }), u2.token);
 const idLewat = r.isi.id as string;
-await db.doc(`orders/${idLewat}`).update({ 'midtrans.kadaluarsa': Date.now() - 1000 });
+await db.doc(`orders/${idLewat}`).update({ 'midtrans.kadaluarsa': Date.now() - 6 * 60000 });
 await panggil(cek, { id: idLewat }, u2.token);
 cekIni('masa bayar lewat membatalkan', (await ambil(idLewat)).status === 'dibatalkan');
 
 // pesanan baru menyapu pesanan online kedaluwarsa milik sendiri
 r = await panggil(pesan, pes([item()], { bayar: 'online' }), u2.token);
 const idSapu = r.isi.id as string;
-await db.doc(`orders/${idSapu}`).update({ 'midtrans.kadaluarsa': Date.now() - 1000 });
+await db.doc(`orders/${idSapu}`).update({ 'midtrans.kadaluarsa': Date.now() - 6 * 60000 });
 await panggil(pesan, pes([item()]), u2.token);
 cekIni('pesanan baru menyapu yang kedaluwarsa', (await ambil(idSapu)).status === 'dibatalkan');
 
@@ -284,6 +310,115 @@ status.set(idBatal, { order_id: idBatal, status_code: '200', gross_amount: '2300
 await panggil(webhook, notif(idBatal, 'settlement', 23000));
 o = await ambil(idBatal);
 cekIni('bayar setelah batal tercatat untuk refund', o.status === 'dibatalkan' && o.lunas === true, o);
+
+// ---- kedaluwarsa tidak boleh membatalkan pesanan yang sudah dibayar
+const online = async (x: Record<string, unknown> = {}) => {
+  await selesaikan(u2.uid);
+  const j = await panggil(pesan, pes([item()], { bayar: 'online', ...x }), u2.token);
+  if (j.kode !== 200) console.log('gagal membuat pesanan uji', j);
+  return j.isi.id as string;
+};
+const lewat = (id: string, menit = 6) => db.doc(`orders/${id}`).update({ 'midtrans.kadaluarsa': Date.now() - menit * 60000 });
+const bayarkan = (id: string, st = 'settlement') => status.set(id, { order_id: id, status_code: '200', gross_amount: '23000.00', transaction_status: st });
+
+let a = await online();
+cekIni('masa bayar dikirim dengan waktu mulai', /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \+0700$/.test((snapMasuk[snapMasuk.length - 1].body as any).expiry.start_time));
+bayarkan(a);
+await lewat(a);
+await panggil(pesan, pes([item()]), u2.token);
+o = await ambil(a);
+cekIni('sudah dibayar tapi lewat waktu: dilunasi, tidak dibatalkan', o.lunas === true && o.status === 'diterima', o);
+
+a = await online();
+await lewat(a, 1);
+await panggil(cek, { id: a }, u2.token);
+cekIni('baru lewat 1 menit: masih ditunggu', (await ambil(a)).status === 'diterima');
+
+a = await online();
+await lewat(a);
+gangguan.add(a);
+r = await panggil(cek, { id: a }, u2.token);
+cekIni('Midtrans gangguan: pesanan tidak dibatalkan', r.kode === 502 && (await ambil(a)).status === 'diterima', r);
+r = await panggil(pesan, pes([item()]), u2.token);
+cekIni('Midtrans gangguan: pembeli tetap bisa memesan', r.kode === 200 && (await ambil(a)).status === 'diterima', r);
+
+// ---- pembatalan pesanan online
+a = await online();
+cekIni('batal tanpa token ditolak', (await panggil(batal, { id: a })).kode === 401);
+cekIni('batal pesanan orang lain ditolak', (await panggil(batal, { id: a }, u1.token)).kode === 403);
+r = await panggil(batal, { id: a }, u2.token);
+cekIni('pemilik membatalkan, halaman bayar dimatikan', r.kode === 200 && (await ambil(a)).status === 'dibatalkan' && snapDimatikan.includes(`tok-${a}`), r);
+r = await panggil(batal, { id: a }, u2.token);
+cekIni('batal dua kali aman', r.kode === 200, r);
+
+await db.doc(`promoPakai/HEMAT5_${u2.uid}`).delete().catch(() => {});
+await selesaikan(u2.uid);
+a = (await panggil(pesan, pes([item({ jumlah: 2 })], { bayar: 'online', kode: 'HEMAT5' }), u2.token)).isi.id;
+await panggil(batal, { id: a }, u2.token);
+cekIni('batal melepas kunci promo', !(await db.doc(`promoPakai/HEMAT5_${u2.uid}`).get()).exists);
+
+a = await online();
+snapBandel.add(`tok-${a}`);
+r = await panggil(batal, { id: a }, u2.token);
+cekIni('halaman bayar gagal dimatikan: pesanan dipertahankan', r.kode === 409 && (await ambil(a)).status === 'diterima', r);
+
+a = await online();
+bayarkan(a, 'pending');
+r = await panggil(batal, { id: a }, u2.token);
+cekIni('kode bayar sudah dibuat dan tak bisa dibatalkan: dipertahankan', r.kode === 409 && (await ambil(a)).status === 'diterima', r);
+bolehBatalTransaksi = true;
+r = await panggil(batal, { id: a }, u2.token);
+cekIni('kode bayar bisa dibatalkan di Midtrans: batal', r.kode === 200 && (await ambil(a)).status === 'dibatalkan', r);
+
+a = await online();
+bayarkan(a);
+r = await panggil(batal, { id: a }, u2.token);
+o = await ambil(a);
+cekIni('ternyata sudah dibayar: batal ditolak, jadi lunas', r.kode === 409 && o.lunas === true && o.status === 'diterima', o);
+
+a = await online();
+gangguan.add(a);
+r = await panggil(batal, { id: a }, u2.token);
+cekIni('batal saat Midtrans gangguan: dipertahankan', r.kode === 502 && (await ambil(a)).status === 'diterima', r);
+
+cekIni('batal pesanan tunai lewat server ditolak', (await panggil(batal, { id: (await panggil(pesan, pes([item()]), u1.token)).isi.id }, u1.token)).kode === 404);
+cekIni('id ngawur ditolak', (await panggil(batal, { id: 'a/b/c' }, u2.token)).kode === 404);
+await selesaikan(u1.uid);
+
+// ---- staf: menolak pesanan online dan memesankan di meja
+const wib = new Date(Date.now() + 7 * 3600000);
+const hari = `${wib.getUTCFullYear()}-${wib.getUTCMonth() + 1}-${wib.getUTCDate()}`;
+const buatStaf = async (email: string, role: string, absen: boolean) => {
+  const u = await daftar(email);
+  await db.doc(`staff/${u.uid}`).set({ role, nama: role, shift: 'pagi' });
+  if (absen) await db.doc(`absensi/${u.uid}_${hari}`).set({ uid: u.uid });
+  return u;
+};
+const barista = await buatStaf('b@konco.app', 'barista', true);
+const baristaLibur = await buatStaf('bl@konco.app', 'barista', false);
+const waiter = await buatStaf('w@konco.app', 'waiter', true);
+
+a = await online();
+cekIni('waiter menolak pesanan online ditolak', (await panggil(batal, { id: a, alasan: 'x' }, waiter.token)).kode === 403);
+cekIni('barista belum absen menolak ditolak', (await panggil(batal, { id: a, alasan: 'x' }, baristaLibur.token)).kode === 403);
+cekIni('barista menolak tanpa alasan ditolak', (await panggil(batal, { id: a }, barista.token)).kode === 400);
+r = await panggil(batal, { id: a, alasan: 'Menu habis' }, barista.token);
+o = await ambil(a);
+cekIni('barista menolak pesanan online', r.kode === 200 && o.status === 'dibatalkan' && o.ditolakOleh.uid === barista.uid && o.alasanTolak === 'Menu habis', o);
+
+const meja = (x: Record<string, unknown> = {}) => ({ sumber: 'staf', meja: 5, items: [item({ jumlah: 2, harga: 1 })], ...x });
+cekIni('pelanggan mengaku staf ditolak', (await panggil(pesan, meja(), u1.token)).kode === 403);
+cekIni('staf belum absen memesankan ditolak', (await panggil(pesan, meja(), baristaLibur.token)).kode === 403);
+r = await panggil(pesan, meja({ subtotal: 1, total: 1 }), waiter.token);
+o = await ambil(r.isi.id);
+cekIni('pesanan waiter dihitung server', r.kode === 200 && o.total === 45000 && o.items[0].harga === 22000 && o.sumber === 'staf' && o.dibuatOleh.uid === waiter.uid && o.namaPelanggan === 'Meja 5', o);
+cekIni('pesanan waiter meja tidak sah', (await panggil(pesan, meja({ meja: 99 }), waiter.token)).kode === 400);
+r = await panggil(pesan, meja({ bayar: 'online', kode: 'HEMAT5' }), waiter.token);
+o = await ambil(r.isi.id);
+cekIni('pesanan waiter selalu tunai tanpa promo', o.bayar === 'tunai' && o.online === undefined && o.diskon === 0, o);
+await db.doc('settings/toko').update({ buka: false });
+cekIni('waiter memesan saat kedai tutup ditolak', (await panggil(pesan, meja(), waiter.token)).kode === 403);
+await db.doc('settings/toko').update({ buka: true });
 
 // koleksi menu kosong: memakai menu bawaan aplikasi
 const { MENU } = await import('../src/menu');

@@ -7,11 +7,12 @@ import { getar } from '../haptics';
 import { langgananAbsenSaya } from '../store/absensi';
 import { useAuth } from '../store/auth';
 import { langgananMenu } from '../store/menu';
-import { Pesanan, langgananPesananPelanggan, langgananSemuaPesanan, usePesanan } from '../store/pesanan';
+import { Pesanan, langgananPesananPelanggan, langgananSemuaPesanan, menungguBayar, usePesanan } from '../store/pesanan';
 import { langgananProfil, useProfil } from '../store/profil';
 import { langgananPromo } from '../store/promos';
 import { langgananStaf } from '../store/staf';
 import { langgananToko } from '../store/toko';
+import { panggilApi } from './api';
 import { bunyi } from './bunyi';
 
 const KABAR: Record<string, (o: Pesanan) => string> = {
@@ -62,6 +63,24 @@ export function useSinkron() {
     }
     return () => batal.forEach((f) => f());
   }, [uid, peran, namaAkun]);
+
+  // Pesanan online yang tidak dibayar sampai masa bayarnya lewat dibereskan saat ada staf yang
+  // membuka aplikasi. Server bertanya ke Midtrans dulu sebelum membatalkan.
+  useEffect(() => {
+    if (!uid || peran === 'pelanggan') return;
+    const sapu = () =>
+      usePesanan
+        .getState()
+        .daftar.filter((o) => menungguBayar(o) && (o.midtrans?.kadaluarsa ?? Infinity) + 6 * 60000 < Date.now())
+        .slice(0, 5)
+        .forEach((o) => panggilApi('/api/cek-bayar', { id: o.id }).catch(() => undefined));
+    const awal = setTimeout(sapu, 5000);
+    const ulang = setInterval(sapu, 60000);
+    return () => {
+      clearTimeout(awal);
+      clearInterval(ulang);
+    };
+  }, [uid, peran]);
 
   // Kabar dalam aplikasi saat status pesanan berubah. Notifikasi push saat aplikasi tertutup
   // butuh server (FCM + Cloud Functions), jadi belum ada.

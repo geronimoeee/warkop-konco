@@ -17,6 +17,9 @@ const kepala = () => ({
   Accept: 'application/json',
 });
 
+// "2026-12-11 17:00:00 +0700"
+const jamWib = (ms: number) => `${new Date(ms + 7 * 3600000).toISOString().slice(0, 19).replace('T', ' ')} +0700`;
+
 export async function buatSnap(p: { orderId: string; jumlah: number; nama: string; telepon: string; kembali: string }) {
   const r = await fetch(`${alamatSnap()}/snap/v1/transactions`, {
     method: 'POST',
@@ -24,7 +27,8 @@ export async function buatSnap(p: { orderId: string; jumlah: number; nama: strin
     body: JSON.stringify({
       transaction_details: { order_id: p.orderId, gross_amount: p.jumlah },
       customer_details: { first_name: p.nama.slice(0, 50) || 'Pelanggan', ...(p.telepon ? { phone: p.telepon } : {}) },
-      expiry: { unit: 'minutes', duration: 60 },
+      // start_time membuat 60 menit dihitung dari sekarang, bukan dari saat pembeli memilih cara bayar
+      expiry: { start_time: jamWib(Date.now()), unit: 'minutes', duration: 60 },
       callbacks: { finish: p.kembali },
     }),
   });
@@ -50,11 +54,35 @@ export type StatusMidtrans = {
 // null = Midtrans belum punya transaksi dengan nomor itu (pembeli belum memilih cara bayar).
 export async function ambilStatus(orderId: string): Promise<StatusMidtrans | null> {
   const r = await fetch(`${alamatApi()}/v2/${encodeURIComponent(orderId)}/status`, { headers: kepala() });
-  if (r.status === 404) return null;
   const j = (await r.json().catch(() => null)) as StatusMidtrans | null;
-  if (!j || j.status_code === '404') return null;
-  if (!r.ok && !j.transaction_status) throw new GalatPesan(502, 'Gagal membaca status pembayaran');
+  if (r.status === 404 || j?.status_code === '404') return null;
+  // Midtrans sedang gangguan: jangan dianggap "belum ada transaksi", nanti pesanan lunas ikut dibatalkan
+  if (!j?.transaction_status) throw new GalatPesan(502, 'Gagal membaca status pembayaran');
   return j;
+}
+
+// Mematikan halaman bayar Snap yang belum dipakai. true = pasti tidak bisa dibayar lagi.
+export async function matikanSnap(token: string): Promise<boolean> {
+  if (!token) return false;
+  const url = `${alamatSnap()}/snap/v1/transactions/${encodeURIComponent(token)}/cancel`;
+  // dokumentasi Midtrans mencontohkan kunci tanpa "Basic", jadi dicoba dua-duanya
+  for (const izin of [kepala().Authorization, kunciServer()]) {
+    const r = await fetch(url, { method: 'POST', headers: { ...kepala(), Authorization: izin } });
+    const j = (await r.json().catch(() => ({}))) as { canceled_at?: string; error_messages?: string[] };
+    if (j.canceled_at || j.error_messages?.some((m) => /already cancel/i.test(m))) return true;
+    if (r.status !== 401) {
+      console.warn('midtrans matikan snap', r.status, j.error_messages);
+      return false;
+    }
+  }
+  return false;
+}
+
+// Membatalkan transaksi yang sudah punya kode bayar. Butuh izin "Cancel transaction" pada kunci server.
+export async function batalTransaksi(orderId: string): Promise<boolean> {
+  const r = await fetch(`${alamatApi()}/v2/${encodeURIComponent(orderId)}/cancel`, { method: 'POST', headers: kepala() });
+  const j = (await r.json().catch(() => null)) as StatusMidtrans | null;
+  return j?.status_code === '200' && j.transaction_status === 'cancel';
 }
 
 // signature_key = SHA512(order_id + status_code + gross_amount + kunci server), semuanya sebagai teks apa adanya.
@@ -76,6 +104,15 @@ export function artiStatus(n: StatusMidtrans): Arti {
 }
 
 const MIDTRANS = { uid: 'midtrans', nama: 'Midtrans' };
+// kelonggaran sesudah masa bayar, untuk selisih jam dan pembayaran di detik terakhir
+const TENGGANG_MS = 5 * 60000;
+
+// Menyamakan pesanan dengan keadaan di Midtrans. Selalu bertanya dulu, jadi pesanan yang sudah
+// dibayar tidak ikut dibatalkan hanya karena pemberitahuannya telat.
+export async function selaraskan(db: Firestore, orderId: string) {
+  const n = await ambilStatus(orderId);
+  return terapkan(db, orderId, n, n ? Date.now() : Date.now() - TENGGANG_MS);
+}
 
 // Menerapkan hasil pembayaran ke pesanan. Dipanggil dari webhook dan dari pengecekan oleh pembeli.
 export async function terapkan(db: Firestore, orderId: string, n: StatusMidtrans | null, sekarang = Date.now()) {

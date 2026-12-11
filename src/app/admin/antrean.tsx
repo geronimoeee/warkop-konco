@@ -13,6 +13,7 @@ import { useSudahAbsen } from '../../store/absensi';
 import { Peran, useAuth } from '../../store/auth';
 import { useMenu } from '../../store/menu';
 import { useStaf } from '../../store/staf';
+import { GalatApi } from '../../lib/api';
 import {
   Aktor,
   Pesanan,
@@ -191,9 +192,9 @@ function KartuAntrean({ o, sekarang, peran }: { o: Pesanan; sekarang: number; pe
       await ubahStatus(o, ke, aktor, alasan);
       getar.selesai();
       tampil(pesan);
-    } catch {
+    } catch (e) {
       getar.tolak();
-      tampil('Gagal. Mungkin pesanan ini sudah diproses staf lain.');
+      tampil(e instanceof GalatApi ? e.message : 'Gagal. Mungkin pesanan ini sudah diproses staf lain.');
     } finally {
       setSibuk(false);
       setPilihAlasan(false);
@@ -331,9 +332,12 @@ function KartuAntrean({ o, sekarang, peran }: { o: Pesanan; sekarang: number; pe
           !o.dibatalkan && (
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Chip teks="Belum bayar" warna={C.merah} bg="#F7DDD8" />
-              <Pressable disabled={sibuk} onPress={ketukLunas} style={[s.alasanChip, { borderColor: C.hijau }]}>
-                <Text style={[s.alasanTeks, { color: C.hijau }]}>{yakinLunas ? 'Ketuk lagi: uang sudah diterima' : 'Tandai lunas'}</Text>
-              </Pressable>
+              {/* pesanan online dilunasi Midtrans; hanya admin yang boleh menandai manual */}
+              {(!o.online || peran === 'admin') && (
+                <Pressable disabled={sibuk} onPress={ketukLunas} style={[s.alasanChip, { borderColor: C.hijau }]}>
+                  <Text style={[s.alasanTeks, { color: C.hijau }]}>{yakinLunas ? 'Ketuk lagi: uang sudah diterima' : 'Tandai lunas'}</Text>
+                </Pressable>
+              )}
             </View>
           )
         )}

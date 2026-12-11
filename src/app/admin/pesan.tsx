@@ -6,20 +6,16 @@ import { KepalaStaf } from '../../components/KepalaStaf';
 import { useToast } from '../../components/Toast';
 import { Kartu, Stepper, Tekan, Tombol } from '../../components/ui';
 import { getar } from '../../haptics';
+import { GalatApi, panggilApi } from '../../lib/api';
 import { rupiah } from '../../lib/format';
 import { duaSuhu, itemDefault } from '../../lib/item';
 import { useSudahAbsen } from '../../store/absensi';
-import { useAuth } from '../../store/auth';
 import { useMenu } from '../../store/menu';
-import { buatPesanan } from '../../store/pesanan';
 import { useToko } from '../../store/toko';
 import { C } from '../../theme';
 
 // Waiter mengetik pesanan pelanggan di meja.
 export default function PesanDiMeja() {
-  const user = useAuth((s) => s.user);
-  const namaStaf = useAuth((s) => s.namaStaf);
-  const shift = useAuth((s) => s.shift);
   const toko = useToko();
   const menu = useMenu().filter((p) => !p.habis);
   const tampil = useToast((s) => s.tampil);
@@ -45,43 +41,28 @@ export default function PesanDiMeja() {
   const ubah = (id: string, d: number) => setQty((q) => ({ ...q, [id]: Math.max(0, (q[id] ?? 0) + d) }));
 
   const kirimPesanan = async () => {
-    if (!user || kirim) return;
+    if (kirim) return;
     if (!sudahAbsen) return tampil('Absen masuk dulu di menu Absen');
     if (!toko.buka) return tampil('Kedai sedang tutup');
     if (!meja) return tampil('Pilih nomor meja dulu');
     if (baris.length === 0) return tampil('Pilih menu dulu');
     setKirim(true);
     try {
-      const aktor = { uid: user.uid, nama: namaStaf || user.displayName || 'Waiter', shift: shift || undefined };
-      await buatPesanan({
-        uid: user.uid,
-        namaPelanggan: `Meja ${meja}`,
-        telepon: '',
-        items: baris.map((v, i) => ({ ...v.item, id: i + 1, jumlah: qty[v.kunci] })) as never,
-        subtotal,
-        diskon: 0,
-        ongkir: 0,
-        layanan: toko.layanan,
-        total,
-        metode: 'meja',
-        meja,
-        alamat: `Meja ${meja}`,
-        jadwal: 'Sekarang',
-        jadwalAt: Date.now(),
-        bayar: 'tunai',
-        catatan: catatan.trim(),
-        poin: Math.floor(total / 1000),
+      // harga dihitung ulang di server dari menu resmi
+      await panggilApi('/api/pesan', {
         sumber: 'staf',
-        dibuatOleh: aktor,
+        meja,
+        catatan: catatan.trim(),
+        items: baris.map((v) => ({ produkId: v.p.id, panas: v.item.panas, gula: v.item.gula, jumlah: qty[v.kunci] })),
       });
       getar.selesai();
       tampil(`Pesanan Meja ${meja} dikirim ke dapur`);
       setQty({});
       setCatatan('');
       setMeja(null);
-    } catch {
+    } catch (e) {
       getar.tolak();
-      tampil('Gagal mengirim pesanan. Cek koneksi lalu coba lagi.');
+      tampil(e instanceof GalatApi ? e.message : 'Gagal mengirim pesanan. Cek koneksi lalu coba lagi.');
     } finally {
       setKirim(false);
     }

@@ -17,7 +17,7 @@ import { useToast } from '../../components/Toast';
 import { Atas, Baris, Kartu, Kosong, Tekan, Tombol } from '../../components/ui';
 import { getar } from '../../haptics';
 import { jam, mmss, rupiah, tanggal } from '../../lib/format';
-import { bukaTautan, panggilApi } from '../../lib/api';
+import { GalatApi, bukaTautan, panggilApi } from '../../lib/api';
 import { useSekarang } from '../../lib/waktu';
 import { useCart } from '../../store/cart';
 import { batalkan as batal, indeksStatus, menungguBayar, perluKonfirmasi, sisaDetik, tahapDari, usePesanan } from '../../store/pesanan';
@@ -324,9 +324,10 @@ export default function DetailPesanan() {
                   setTimeout(() => setYakin(false), 3000);
                   return;
                 }
-                batal(o).catch(() => tampil('Gagal membatalkan. Coba lagi.'));
                 getar.tolak();
-                tampil('Pesanan dibatalkan');
+                batal(o)
+                  .then(() => tampil('Pesanan dibatalkan'))
+                  .catch((e) => tampil(e instanceof GalatApi ? e.message : 'Gagal membatalkan. Coba lagi.'));
               }}
             />
           )}

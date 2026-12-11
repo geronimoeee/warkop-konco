@@ -15,6 +15,7 @@ const { dbAdmin } = await import('./firebase');
 const { default: pesan } = await import('../api/pesan');
 const { default: webhook } = await import('../api/midtrans');
 const { default: cek } = await import('../api/cek-bayar');
+const { default: batal } = await import('../api/batal');
 
 // Midtrans palsu: status per pesanan bisa diubah lewat server utama (/__bayar)
 const status = new Map<string, Record<string, string>>();
@@ -28,12 +29,13 @@ createServer((q, r) => {
       r.statusCode = 201;
       return r.end(JSON.stringify({ token: `tok-${id}`, redirect_url: `https://bayar.test/${id}` }));
     }
+    if (q.method === 'POST' && q.url?.startsWith('/snap/v1/transactions/')) return r.end(JSON.stringify({ canceled_at: new Date().toISOString() }));
     const id = decodeURIComponent((q.url ?? '').split('/')[2] ?? '');
     r.end(JSON.stringify(status.get(id) ?? { status_code: '404' }));
   });
 }).listen(8190);
 
-const rute: Record<string, (q: any, s: any) => unknown> = { '/api/pesan': pesan, '/api/midtrans': webhook, '/api/cek-bayar': cek };
+const rute: Record<string, (q: any, s: any) => unknown> = { '/api/pesan': pesan, '/api/midtrans': webhook, '/api/cek-bayar': cek, '/api/batal': batal };
 
 createServer((q, r) => {
   let data = '';

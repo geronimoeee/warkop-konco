@@ -3,7 +3,8 @@ import { FieldValue, Firestore } from 'firebase-admin/firestore';
 import { MENU, type Produk } from '../src/menu';
 import { GalatPesan } from './http';
 import { hitungItem, type ItemMasuk } from './harga';
-import { buatSnap, midtransSiap, terapkan } from './midtrans';
+import { buatSnap, midtransSiap, selaraskan } from './midtrans';
+import { dataStaf } from './staf';
 import type { Pengguna } from './firebase';
 
 // Sama dengan TOKO_AWAL di aplikasi dan bawaan di firestore.rules.
@@ -24,23 +25,21 @@ export async function bersihkanKadaluarsa(db: Firestore, uid: string) {
   const snap = await db.collection('orders').where('uid', '==', uid).where('status', '==', 'diterima').get();
   for (const d of snap.docs) {
     const o = d.data();
-    if (o.online === true && o.lunas !== true && (o.midtrans?.kadaluarsa ?? Infinity) < Date.now()) await terapkan(db, d.id, null);
+    if (o.online === true && o.lunas !== true && (o.midtrans?.kadaluarsa ?? Infinity) < Date.now()) {
+      // Midtrans gangguan jangan sampai menghalangi pembeli memesan lagi
+      await selaraskan(db, d.id).catch((e) => console.error('selaraskan', d.id, e));
+    }
   }
 }
 
 export type HasilPesan = { id: string; total: number; redirectUrl?: string };
 
-export async function buatPesananServer(
-  db: Firestore,
-  user: Pengguna,
-  body: Record<string, unknown>,
-  situs: string,
-): Promise<HasilPesan> {
-  const [tokoDoc, bahanDoc, menuSnap, profilDoc] = await Promise.all([
+// Pengaturan toko dan item yang harganya sudah dihitung ulang dari menu resmi.
+async function siapkanItem(db: Firestore, mentah: unknown) {
+  const [tokoDoc, bahanDoc, menuSnap] = await Promise.all([
     db.doc('settings/toko').get(),
     db.doc('settings/bahan').get(),
     db.collection('menu').get(),
-    db.doc(`users/${user.uid}`).get(),
   ]);
   const toko = { ...TOKO_AWAL, ...(tokoDoc.data() ?? {}) };
   if (toko.buka === false) throw galat('Kedai sedang tutup', 403);
@@ -51,11 +50,65 @@ export async function buatPesananServer(
   );
   const habisBahan = new Set<string>(Array.isArray(bahanDoc.data()?.habis) ? (bahanDoc.data()!.habis as string[]) : []);
 
-  const mentah = body.items;
   if (!Array.isArray(mentah) || mentah.length < 1 || mentah.length > 30) throw galat('Keranjang kosong atau terlalu besar');
   const items = mentah.map((x, i) => hitungItem((x ?? {}) as ItemMasuk, i + 1, menu, habisBahan));
   const subtotal = items.reduce((s, i) => s + i.harga * i.jumlah, 0);
   if (subtotal <= 0) throw galat('Total pesanan tidak sah');
+  return { toko, items, subtotal };
+}
+
+async function idBaru(db: Firestore) {
+  const id = buatId();
+  if ((await db.doc(`orders/${id}`).get()).exists) throw galat('Coba kirim sekali lagi', 409);
+  return id;
+}
+
+// Pesanan yang diketik waiter di meja: harus staf yang sedang absen, bayar tunai, tanpa promo.
+async function buatPesananStaf(db: Firestore, user: Pengguna, body: Record<string, unknown>): Promise<HasilPesan> {
+  const staf = await dataStaf(db, user.uid);
+  if (!staf) throw galat('Hanya staf yang bisa memesankan', 403);
+  if (!staf.absen) throw galat('Absen masuk dulu di menu Absen', 403);
+  const { toko, items, subtotal } = await siapkanItem(db, body.items);
+  const meja = body.meja;
+  if (!(typeof meja === 'number' && Number.isInteger(meja) && meja >= 1 && meja <= toko.jumlahMeja)) throw galat('Nomor meja tidak sah');
+  const total = subtotal + toko.layanan;
+  const id = await idBaru(db);
+  const sekarang = Date.now();
+  await db.doc(`orders/${id}`).create({
+    uid: user.uid,
+    namaPelanggan: `Meja ${meja}`,
+    telepon: '',
+    items,
+    subtotal,
+    diskon: 0,
+    ongkir: 0,
+    layanan: toko.layanan,
+    total,
+    metode: 'meja',
+    meja,
+    alamat: `Meja ${meja}`,
+    jadwal: JADWAL[0],
+    jadwalAt: sekarang,
+    bayar: 'tunai',
+    catatan: teks(body.catatan, 200),
+    status: 'diterima',
+    poin: Math.floor(total / 1000),
+    dibuat: sekarang,
+    waktu: FieldValue.serverTimestamp(),
+    sumber: 'staf',
+    dibuatOleh: { uid: user.uid, nama: staf.nama || user.nama || 'Waiter', ...(staf.shift ? { shift: staf.shift } : {}) },
+  });
+  return { id, total };
+}
+
+export async function buatPesananServer(
+  db: Firestore,
+  user: Pengguna,
+  body: Record<string, unknown>,
+  situs: string,
+): Promise<HasilPesan> {
+  if (body.sumber === 'staf') return buatPesananStaf(db, user, body);
+  const [{ toko, items, subtotal }, profilDoc] = await Promise.all([siapkanItem(db, body.items), db.doc(`users/${user.uid}`).get()]);
 
   const metode = body.metode;
   if (metode !== 'ambil' && metode !== 'antar' && metode !== 'meja') throw galat('Cara menerima pesanan tidak sah');
@@ -78,6 +131,7 @@ export async function buatPesananServer(
   let diskon = 0;
   let kunciPromo = false;
   if (kode) {
+    if (kode.includes('/')) throw galat('Kode promo tidak berlaku');
     const p = (await db.doc(`promos/${kode}`).get()).data();
     if (!p || p.aktif !== true) throw galat(`Kode ${kode} tidak berlaku`);
     if (subtotal < (p.min ?? 0)) throw galat(`Minimal belanja untuk ${kode} belum terpenuhi`);
@@ -98,8 +152,7 @@ export async function buatPesananServer(
 
   const profil = profilDoc.data() ?? {};
   const namaPelanggan = teks(profil.nama, 60) || user.nama || 'Pelanggan';
-  const id = buatId();
-  if ((await db.doc(`orders/${id}`).get()).exists) throw galat('Coba kirim sekali lagi', 409);
+  const id = await idBaru(db);
 
   let midtrans: { orderId: string; token: string; redirectUrl: string; kadaluarsa: number } | undefined;
   if (bayar === 'online') {

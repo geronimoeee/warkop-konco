@@ -99,33 +99,6 @@ service cloud.firestore {
              .hasOnly(['nama', 'telepon', 'alamat', 'notifikasi', 'favorit']);
     }
 
-    // Tarif resmi dari settings/toko; angka bawaan sama dengan TOKO_AWAL di aplikasi.
-    function tarif(f, bawaan) {
-      let p = /databases/$(database)/documents/settings/toko;
-      return exists(p) ? get(p).data.get(f, bawaan) : bawaan;
-    }
-    // Hitungan potongan, sama dengan hitungDiskon di aplikasi.
-    function potongan(p, sub) {
-      let mentah = p.tipe == 'persen' ? math.round(sub * p.nilai / 100.0) : p.nilai;
-      let batas = p.tipe == 'persen' && p.get('maks', 0) > 0 && mentah > p.get('maks', 0) ? p.get('maks', 0) : mentah;
-      return batas > sub ? sub : batas;
-    }
-    // Tanpa kode: diskon harus 0. Dengan kode: promo aktif, minimal belanja terpenuhi, potongan persis,
-    // dan untuk promo sekali pakai, kunci pemakaiannya harus menunjuk ke pesanan ini.
-    function diskonSah(orderId) {
-      let kode = request.resource.data.get('kode', null);
-      return kode == null
-        ? request.resource.data.diskon == 0
-        : promoSah(get(/databases/$(database)/documents/promos/$(kode)).data, kode, orderId);
-    }
-    function promoSah(p, kode, orderId) {
-      return p.aktif == true
-        && request.resource.data.subtotal >= p.get('min', 0)
-        && request.resource.data.diskon == potongan(p, request.resource.data.subtotal)
-        && (p.get('sekali', true) == false
-            || getAfter(/databases/$(database)/documents/promoPakai/$(kode + '_' + request.auth.uid)).data.orderId == orderId);
-    }
-
     match /orders/{id} {
       // Pesanan meja, dan pesanan antar yang belum lunas (bukan bayar online), dari HP pelanggan belum
       // boleh diracik sebelum waiter mengecek mejanya atau menelepon pemesannya.
@@ -181,41 +154,9 @@ service cloud.firestore {
           || (perluKonfirmasi() && geser('diterima', 'dibatalkan'));
       }
 
-      // Pesanan pelanggan dibuat oleh server (/api/pesan), yang menghitung ulang harganya. Dari HP
-      // hanya waiter yang sedang absen yang boleh membuat pesanan langsung, untuk pesanan di meja.
-      allow create: if staf()
-        && request.resource.data.get('sumber', 'pelanggan') == 'staf'
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'diterima'
-        // kedai tutup: tidak ada pesanan baru, dari pelanggan maupun waiter
-        && tarif('buka', true) == true
-        && request.resource.data.waktu == request.time
-        && request.resource.data.metode in ['ambil', 'antar', 'meja']
-        && (request.resource.data.metode != 'meja'
-            || (request.resource.data.meja is int
-                && request.resource.data.meja >= 1
-                && request.resource.data.meja <= 100))
-        && request.resource.data.items.size() > 0
-        && request.resource.data.items.size() <= 30
-        && request.resource.data.subtotal > 0
-        // status bayar, konfirmasi, dan jejak pengerjaan tidak boleh ikut dikirim saat membuat pesanan
-        && !request.resource.data.keys().hasAny(['lunas', 'lunasOleh', 'lunasAt', 'dikonfirmasiOleh',
-             'dikonfirmasiAt', 'diracikOleh', 'siapOleh', 'diantarOleh', 'selesaiOleh', 'rating',
-             'online', 'midtrans'])
-        && request.resource.data.layanan == tarif('layanan', 1000)
-        && request.resource.data.ongkir == (request.resource.data.metode == 'antar' ? tarif('ongkir', 8000) : 0)
-        && diskonSah(id)
-        // pesanan antar wajib punya nomor yang bisa dihubungi
-        && (request.resource.data.metode != 'antar'
-            || request.resource.data.telepon.matches('^[+]?[0-9]{9,15}$'))
-        && request.resource.data.total == request.resource.data.subtotal
-             - request.resource.data.diskon
-             + request.resource.data.layanan
-             + request.resource.data.ongkir
-        && request.resource.data.poin == math.floor(request.resource.data.total / 1000)
-        // pesanan buatan staf (waiter) hanya boleh dibuat oleh staf yang sedang absen
-        && (request.resource.data.get('sumber', 'pelanggan') != 'staf'
-            || (staf() && sudahAbsen() && request.resource.data.dibuatOleh.uid == request.auth.uid));
+      // Semua pesanan dibuat oleh server (/api/pesan), termasuk yang diketik waiter, supaya harganya
+      // selalu dihitung dari menu resmi dan tidak bisa diatur dari HP.
+      allow create: if false;
 
       allow read: if masuk() && (resource.data.uid == request.auth.uid || staf());
 
@@ -224,8 +165,9 @@ service cloud.firestore {
         if admin()
         // barista dan waiter: hanya perpindahan status bagiannya, dan hanya saat sedang absen
         || (staf() && hanyaJejak() && jejakSah() && sudahAbsen()
-            // pesanan yang uangnya sudah diterima hanya boleh dibatalkan admin
-            && (ke() != 'dibatalkan' || belumLunas())
+            // pesanan yang uangnya sudah diterima hanya boleh dibatalkan admin; pesanan bayar online
+            // dibatalkan lewat server supaya halaman bayarnya ikut dimatikan
+            && (ke() != 'dibatalkan' || (belumLunas() && resource.data.get('online', false) == false))
             && ((peranStaf() == 'barista' && giliranBarista())
                 || (peranStaf() == 'waiter' && giliranWaiter())))
         // waiter yang sedang absen mengonfirmasi pesanan meja
@@ -242,7 +184,7 @@ service cloud.firestore {
             && request.resource.data.lunasAt == request.time)
         // pelanggan: batalkan saat masih Diterima, atau beri rating setelah selesai
         || (masuk() && resource.data.uid == request.auth.uid
-            && ((geser('diterima', 'dibatalkan') && belumLunas()
+            && ((geser('diterima', 'dibatalkan') && belumLunas() && resource.data.get('online', false) == false
                  && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
                 || (dari() == 'selesai'
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating'])
@@ -293,13 +235,10 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sudahBayar']);
     }
 
-    // Penanda satu akun sudah memakai satu kode promo.
+    // Penanda satu akun sudah memakai satu kode promo. Dibuat oleh server bersama pesanannya.
     match /promoPakai/{id} {
       allow read: if masuk() && (resource.data.uid == request.auth.uid || staf());
-      allow create: if masuk()
-        && request.resource.data.uid == request.auth.uid
-        && id == request.resource.data.kode + '_' + request.auth.uid;
-      allow update: if false;
+      allow create, update: if false;
       allow delete: if staf()
         || (masuk() && resource.data.uid == request.auth.uid
             && getAfter(/databases/$(database)/documents/orders/$(resource.data.orderId)).data.status == 'dibatalkan');

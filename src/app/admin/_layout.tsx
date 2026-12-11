@@ -5,7 +5,7 @@ import { Ikon, NamaIkon } from '../../components/Ikon';
 import { MenuStaf } from '../../components/MenuStaf';
 import { useAuth } from '../../store/auth';
 import { useMenuStaf } from '../../store/menuStaf';
-import { perluKonfirmasi, usePesanan } from '../../store/pesanan';
+import { menungguBayar, perluKonfirmasi, usePesanan } from '../../store/pesanan';
 import { C } from '../../theme';
 
 const ikon = (n: NamaIkon) =>
@@ -33,7 +33,7 @@ export default function AdminLayout() {
   const bukaSheet = useMenuStaf((s) => s.bukaSheet);
   // barista melihat pesanan baru; waiter melihat yang siap diantar atau perlu dikonfirmasi
   const baru = usePesanan((s) =>
-    s.daftar.filter((o) => (waiter ? o.status === 'siap' || perluKonfirmasi(o) : o.status === 'diterima')).length,
+    s.daftar.filter((o) => (waiter ? o.status === 'siap' || perluKonfirmasi(o) : o.status === 'diterima' && !menungguBayar(o))).length,
   );
 
   // Urutan menu bawah per peran; yang di tengah (urutan ketiga) menonjol.

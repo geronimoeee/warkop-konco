@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { create } from 'zustand';
 import { db } from '../firebase';
+import { panggilApi } from '../lib/api';
 import type { ItemKeranjang } from './cart';
 import { useMenuStore } from './menu';
 
@@ -103,25 +104,17 @@ export function langgananSemuaPesanan() {
   );
 }
 
-const buatId = () =>
-  `WK-${Date.now().toString(36).slice(-5).toUpperCase()}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
-
 const kunciPromo = (kode: string, uid: string) => doc(db, 'promoPakai', `${kode}_${uid}`);
 
-// Pesanan dan penanda pemakaian promo ditulis dalam satu batch; Rules memastikan keduanya ada.
-export async function buatPesanan(p: Omit<Pesanan, 'id' | 'status' | 'dibuat' | 'waktu' | 'dibatalkan'>) {
-  const id = buatId();
-  const b = writeBatch(db);
-  b.set(doc(db, 'orders', id), { ...p, status: 'diterima', dibuat: Date.now(), waktu: serverTimestamp() });
-  if (p.kode && p.promoKunci) {
-    b.set(kunciPromo(p.kode, p.uid), { uid: p.uid, kode: p.kode, orderId: id, dibuat: Date.now() });
-  }
-  await b.commit();
-  return id;
-}
+// Pesanan online yang belum dibayar dibatalkan lewat server, supaya halaman bayarnya ikut dimatikan.
+const batalLewatServer = (o: Pesanan, alasan?: string) => panggilApi('/api/batal', { id: o.id, alasan });
 
 // Pembatalan oleh pelanggan: promo yang terkunci dilepas lagi.
 export async function batalkan(o: Pesanan) {
+  if (menungguBayar(o)) {
+    await batalLewatServer(o);
+    return;
+  }
   const b = writeBatch(db);
   b.update(doc(db, 'orders', o.id), { status: 'dibatalkan' });
   if (o.kode && o.promoKunci) b.delete(kunciPromo(o.kode, o.uid));
@@ -140,6 +133,10 @@ const KUNCI_JEJAK: Partial<Record<Status, string>> = {
 // Dipakai staf. Setiap langkah mencatat pelaku dan jam server. Rules memastikan pelaku = akun yang login.
 // Saat selesai, jumlah terjual menu bertambah; saat dibatalkan, promo dilepas.
 export async function ubahStatus(o: Pesanan, status: Status, aktor: Aktor, alasan?: string) {
+  if (status === 'dibatalkan' && menungguBayar(o)) {
+    await batalLewatServer(o, alasan);
+    return;
+  }
   const b = writeBatch(db);
   const kunci = KUNCI_JEJAK[status];
   const data: Record<string, unknown> = { status };
