@@ -20,9 +20,8 @@ export function MenuStaf() {
 
   const kerja: Kelompok['isi'] = [
     { ikon: waiter ? 'bike' : 'receipt', label: waiter ? 'Antar' : 'Antrean', buka: ke('/admin/antrean') },
-    ...(waiter
-      ? [{ ikon: 'bag' as const, label: 'Pesan di meja', buka: ke('/admin/pesan') }]
-      : [{ ikon: 'cup' as const, label: admin ? 'Kelola menu' : 'Stok menu', buka: ke('/admin/menu') }]),
+    { ikon: 'cash' as const, label: 'Kasir', buka: ke('/admin/pesan') },
+    ...(waiter ? [] : [{ ikon: 'cup' as const, label: admin ? 'Kelola menu' : 'Stok menu', buka: ke('/admin/menu') }]),
   ];
 
   const kelompok: Kelompok[] = admin

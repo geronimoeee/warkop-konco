@@ -101,26 +101,26 @@ export default function BerandaStaf() {
           <View style={s.aksiBaris}>
             {admin ? (
               <>
+                <Aksi ikon="cash" label="Kasir" onPress={buka('/admin/pesan')} />
                 <Aksi ikon="receipt" label="Antrean" onPress={buka('/admin/antrean')} />
                 <Aksi ikon="chart" label="Laporan" onPress={buka('/admin/laporan')} />
                 <Aksi ikon="tag" label="Promo" onPress={() => bukaHalaman('promo')} />
-                <Aksi ikon="user" label="Staf" onPress={() => bukaHalaman('staf')} />
                 <Aksi ikon="grid" label="Lainnya" onPress={bukaSheet} />
               </>
             ) : waiter ? (
               <>
+                <Aksi ikon="cash" label="Kasir" onPress={buka('/admin/pesan')} />
                 <Aksi ikon="bike" label="Antar" onPress={buka('/admin/antrean')} />
-                <Aksi ikon="bag" label="Pesan" onPress={buka('/admin/pesan')} />
                 <Aksi ikon="clock" label="Absen" onPress={buka('/admin/absen')} />
                 <Aksi ikon="user" label="Akun" onPress={buka('/admin/toko')} />
                 <Aksi ikon="grid" label="Lainnya" onPress={bukaSheet} />
               </>
             ) : (
               <>
+                <Aksi ikon="cash" label="Kasir" onPress={buka('/admin/pesan')} />
                 <Aksi ikon="receipt" label="Antrean" onPress={buka('/admin/antrean')} />
                 <Aksi ikon="clock" label="Absen" onPress={buka('/admin/absen')} />
                 <Aksi ikon="cup" label="Stok" onPress={buka('/admin/menu')} />
-                <Aksi ikon="user" label="Akun" onPress={buka('/admin/toko')} />
                 <Aksi ikon="grid" label="Lainnya" onPress={bukaSheet} />
               </>
             )}

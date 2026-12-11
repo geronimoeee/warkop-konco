@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ikon, NamaIkon } from '../../components/Ikon';
 import { MenuStaf } from '../../components/MenuStaf';
+import { useAlarmPesanan } from '../../lib/alarm';
 import { useAuth } from '../../store/auth';
 import { useMenuStaf } from '../../store/menuStaf';
 import { menungguBayar, perluKonfirmasi, usePesanan } from '../../store/pesanan';
@@ -31,27 +32,24 @@ export default function AdminLayout() {
   const admin = peran === 'admin';
   const waiter = peran === 'waiter';
   const bukaSheet = useMenuStaf((s) => s.bukaSheet);
+  useAlarmPesanan();
   // barista melihat pesanan baru; waiter melihat yang siap diantar atau perlu dikonfirmasi
   const baru = usePesanan((s) =>
     s.daftar.filter((o) => (waiter ? o.status === 'siap' || perluKonfirmasi(o) : o.status === 'diterima' && !menungguBayar(o))).length,
   );
 
-  // Urutan menu bawah per peran; yang di tengah (urutan ketiga) menonjol.
-  const urutan: Layar[] = admin
-    ? ['index', 'lainnya', 'laporan', 'antrean', 'toko']
-    : waiter
-      ? ['index', 'lainnya', 'pesan', 'antrean', 'toko']
-      : ['index', 'lainnya', 'absen', 'antrean', 'toko'];
+  // Urutan menu bawah per peran; yang di tengah (urutan ketiga) menonjol. Kasir ada di tengah.
+  const urutan: Layar[] = ['index', 'lainnya', 'pesan', 'antrean', 'toko'];
   const tengah = urutan[2];
   // tidak punya tombol di bawah, tetapi tetap bisa dibuka dari jendela Menu dan Beranda
-  const lewatMenu: Layar[] = waiter ? ['absen'] : ['menu'];
+  const lewatMenu: Layar[] = admin ? ['laporan', 'menu'] : waiter ? ['absen'] : ['absen', 'menu'];
 
   const info: Record<Layar, { title: string; n: NamaIkon }> = {
     index: { title: 'Beranda', n: 'home' },
     lainnya: { title: 'Menu', n: 'grid' },
     antrean: { title: waiter ? 'Antar' : 'Antrean', n: 'receipt' },
     menu: { title: admin ? 'Menu' : 'Stok', n: 'cup' },
-    pesan: { title: 'Pesan', n: 'bag' },
+    pesan: { title: 'Kasir', n: 'cash' },
     promo: { title: 'Promo', n: 'tag' },
     laporan: { title: 'Laporan', n: 'chart' },
     absen: { title: 'Absen', n: 'clock' },

@@ -12,6 +12,7 @@ import { getar } from '../haptics';
 import { itemDefault } from '../lib/item';
 import { rupiah } from '../lib/format';
 import type { Produk } from '../menu';
+import { useAuth } from '../store/auth';
 import { useCart } from '../store/cart';
 import { useProfil } from '../store/profil';
 import { C, bayang } from '../theme';
@@ -22,7 +23,10 @@ import { useToast } from './Toast';
 
 export function Hati({ id, ukuran = 18 }: { id: string; ukuran?: number }) {
   const suka = useProfil((s) => s.favorit.includes(id));
-  const toggle = useProfil((s) => s.toggleFavorit);
+  const simpanSuka = useProfil((s) => s.toggleFavorit);
+  const tamu = useAuth((s) => !s.user);
+  // favorit disimpan di akun, jadi tamu diarahkan masuk dulu
+  const toggle = (x: string) => (tamu ? router.push('/masuk') : simpanSuka(x));
   const t = useSharedValue(1);
   const st = useAnimatedStyle(() => ({ transform: [{ scale: t.value }] }));
   return (

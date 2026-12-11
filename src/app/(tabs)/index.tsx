@@ -19,6 +19,7 @@ import { Tekan } from '../../components/ui';
 import { getar } from '../../haptics';
 import { mmss, rupiah } from '../../lib/format';
 import { sapa, useSekarang } from '../../lib/waktu';
+import { useAuth } from '../../store/auth';
 import { useMenu, useMenuStore } from '../../store/menu';
 import { hitungPoin, masihAktif, indeksStatus, sisaDetik, tahapDari, usePesanan } from '../../store/pesanan';
 import { usePromo } from '../../store/promo';
@@ -200,11 +201,12 @@ const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', '
 // Kartu sapaan dengan tombol bulat, seperti Beranda staf.
 function Sapaan({ nama }: { nama: string }) {
   const poin = hitungPoin(usePesanan((s) => s.daftar));
+  const tamu = useAuth((s) => !s.user);
   const d = new Date();
   const aksi: { ikon: NamaIkon; label: string; buka: () => void }[] = [
     { ikon: 'cup', label: 'Menu', buka: () => router.push('/menu') },
     { ikon: 'receipt', label: 'Pesanan', buka: () => router.push('/pesanan') },
-    { ikon: 'heart', label: 'Favorit', buka: () => router.push('/favorit') },
+    { ikon: 'heart', label: 'Favorit', buka: () => router.push(useAuth.getState().user ? '/favorit' : '/masuk') },
     { ikon: 'tag', label: 'Voucher', buka: () => router.push('/profil') },
   ];
   return (
@@ -216,8 +218,14 @@ function Sapaan({ nama }: { nama: string }) {
         </View>
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={styles.heroTanggal}>{`${HARI[d.getDay()]}, ${d.getDate()} ${BULAN[d.getMonth()]} ${d.getFullYear()}`}</Text>
-          <Text style={styles.heroNama} numberOfLines={1}>{sapa()}, {nama}</Text>
-          <Text style={styles.heroTanggal}>{levelDari(poin).nama} · {poin} poin</Text>
+          <Text style={styles.heroNama} numberOfLines={1}>{sapa()}, {tamu ? 'Kak' : nama}</Text>
+          {tamu ? (
+            <Pressable onPress={() => router.push('/masuk')}>
+              <Text style={[styles.heroTanggal, { textDecorationLine: 'underline' }]}>Masuk atau daftar untuk memesan</Text>
+            </Pressable>
+          ) : (
+            <Text style={styles.heroTanggal}>{levelDari(poin).nama} · {poin} poin</Text>
+          )}
         </View>
       </View>
       <View style={{ flexDirection: 'row' }}>

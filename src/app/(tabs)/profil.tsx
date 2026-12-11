@@ -6,7 +6,7 @@ import { Ikon, NamaIkon } from '../../components/Ikon';
 import { KepalaPembeli } from '../../components/KepalaPembeli';
 import { Lembar } from '../../components/Lembar';
 import { useToast } from '../../components/Toast';
-import { Kartu, Tekan, Tombol } from '../../components/ui';
+import { Kartu, Kosong, Tekan, Tombol } from '../../components/ui';
 import { getar } from '../../haptics';
 import { keluar, useAuth } from '../../store/auth';
 import { labelPromo, usePromoList } from '../../store/promos';
@@ -42,6 +42,26 @@ function Kolom({ label, ...p }: { label: string } & ComponentProps<typeof TextIn
 }
 
 export default function Profil() {
+  const tamu = useAuth((s) => !s.user);
+  if (!tamu) return <ProfilAkun />;
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <KepalaPembeli judul="Profil" />
+      <Kosong
+        ikon="user"
+        judul="Kamu belum masuk"
+        teks="Masuk atau daftar untuk memesan, menyimpan favorit, dan mengumpulkan poin. Staf warkop juga masuk dari sini."
+        aksi={
+          <View style={{ alignSelf: 'stretch' }}>
+            <Tombol label="Masuk / Daftar" onPress={() => router.push('/masuk')} />
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
+function ProfilAkun() {
   const p = useProfil();
   const tampil = useToast((s) => s.tampil);
   const pakai = usePromo((s) => s.pakai);

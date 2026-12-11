@@ -1,9 +1,11 @@
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ilustrasi } from '../components/Ilustrasi';
 import { Tombol } from '../components/ui';
+import { ingatTujuan } from '../lib/tujuan';
 import { daftar, masuk, pesanGalat } from '../store/auth';
 import { C } from '../theme';
 
@@ -131,6 +133,16 @@ export default function Masuk() {
           <Tombol label={proses ? 'Memproses...' : mode === 'masuk' ? 'Masuk' : 'Buat akun'} onPress={kirim} disabled={proses} />
           {mode === 'masuk' && <Text style={styles.lupa}>Lupa kata sandi? Hubungi kasir atau admin.</Text>}
         </Animated.View>
+        <Pressable
+          onPress={() => {
+            ingatTujuan(null);
+            if (router.canGoBack()) router.back();
+            else router.replace('/');
+          }}
+          hitSlop={8}
+        >
+          <Text style={styles.lupa}>Lihat menu dulu</Text>
+        </Pressable>
         <Text style={styles.kaki}>Staf warkop masuk dengan akun yang sama.</Text>
       </ScrollView>
     </KeyboardAvoidingView>

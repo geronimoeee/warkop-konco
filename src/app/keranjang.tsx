@@ -10,6 +10,8 @@ import { Atas, Baris, Kartu, Kosong, Stepper, Tekan, Tombol } from '../component
 import { getar } from '../haptics';
 import { rupiah } from '../lib/format';
 import { hargaSekarang } from '../lib/item';
+import { ingatTujuan } from '../lib/tujuan';
+import { useAuth } from '../store/auth';
 import { useMenu } from '../store/menu';
 import { hitungDiskon, usePromoList } from '../store/promos';
 import { useToko } from '../store/toko';
@@ -21,6 +23,7 @@ export default function Keranjang() {
   const { bottom } = useSafeAreaInsets();
   const { items: itemsMentah, ubah, clear } = useCart();
   const menu = useMenu();
+  const tamu = useAuth((s) => !s.user);
   // harga mengikuti menu terbaru, bukan harga saat item dimasukkan ke keranjang
   const items = useMemo(() => itemsMentah.map((i) => ({ ...i, harga: hargaSekarang(i, menu) })), [itemsMentah, menu]);
   const { kode, pakai } = usePromo();
@@ -114,7 +117,10 @@ export default function Keranjang() {
             </Animated.View>
           </ScrollView>
           <View style={[styles.bawah, { paddingBottom: bottom + 12 }]}>
-            <Tombol label={`Checkout · ${rupiah(total)}`} onPress={() => router.push('/checkout')} />
+            <Tombol label={tamu ? `Masuk untuk memesan · ${rupiah(total)}` : `Checkout · ${rupiah(total)}`} onPress={() => {
+              if (tamu) ingatTujuan('/keranjang');
+              router.push(tamu ? '/masuk' : '/checkout');
+            }} />
           </View>
         </>
       )}

@@ -57,6 +57,8 @@ export type Pesanan = {
   lunasAt?: unknown;
   online?: boolean; // dibayar lewat Midtrans; lunasnya dicatat server
   midtrans?: { orderId: string; redirectUrl: string; kadaluarsa: number; status?: string };
+  uangDiterima?: number; // dibayar tunai di kasir
+  kembalian?: number;
   dikonfirmasiOleh?: Aktor; // waiter sudah mengecek meja
   dikonfirmasiAt?: unknown;
   diracikOleh?: Aktor;

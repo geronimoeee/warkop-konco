@@ -8,6 +8,7 @@ import { KepalaPembeli } from '../../components/KepalaPembeli';
 import { getar } from '../../haptics';
 import { jam, mmss, rupiah, tanggal } from '../../lib/format';
 import { useSekarang } from '../../lib/waktu';
+import { useAuth } from '../../store/auth';
 import { useCart } from '../../store/cart';
 import { indeksStatus, labelMetode, masihAktif, sisaDetik, tahapDari, usePesanan, type Pesanan } from '../../store/pesanan';
 import { C } from '../../theme';
@@ -76,6 +77,7 @@ function KartuPesanan({ o, sekarang, i }: { o: Pesanan; sekarang: number; i: num
 }
 
 export default function PesananTab() {
+  const tamu = useAuth((s) => !s.user);
   const daftar = usePesanan((s) => s.daftar);
   const sekarang = useSekarang(daftar.length > 0);
   const [tab, setTab] = useState(0);
@@ -114,11 +116,11 @@ export default function PesananTab() {
         ListEmptyComponent={
           <Kosong
             ikon="receipt"
-            judul={tab === 0 ? 'Belum ada pesanan aktif' : 'Belum ada riwayat'}
-            teks={tab === 0 ? 'Pesananmu yang sedang diproses akan muncul di sini.' : 'Pesanan yang sudah selesai akan tersimpan di sini.'}
+            judul={tamu ? 'Kamu belum masuk' : tab === 0 ? 'Belum ada pesanan aktif' : 'Belum ada riwayat'}
+            teks={tamu ? 'Masuk atau daftar untuk memesan dan memantau pesananmu.' : tab === 0 ? 'Pesananmu yang sedang diproses akan muncul di sini.' : 'Pesanan yang sudah selesai akan tersimpan di sini.'}
             aksi={
               <View style={{ alignSelf: 'stretch' }}>
-                <Tombol label="Pesan sekarang" onPress={() => router.push('/menu')} />
+                <Tombol label={tamu ? 'Masuk / Daftar' : 'Pesan sekarang'} onPress={() => router.push(tamu ? '/masuk' : '/menu')} />
               </View>
             }
           />

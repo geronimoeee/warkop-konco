@@ -416,6 +416,27 @@ cekIni('pesanan waiter meja tidak sah', (await panggil(pesan, meja({ meja: 99 })
 r = await panggil(pesan, meja({ bayar: 'online', kode: 'HEMAT5' }), waiter.token);
 o = await ambil(r.isi.id);
 cekIni('pesanan waiter selalu tunai tanpa promo', o.bayar === 'tunai' && o.online === undefined && o.diskon === 0, o);
+
+// ---- kasir: bungkus, pilihan minuman, kembalian, QRIS, bayar nanti
+const kasir = (x: Record<string, unknown> = {}) => ({ sumber: 'staf', metode: 'ambil', lunas: true, bayar: 'tunai', diterima: 50000, items: [item({ jumlah: 2 })], ...x });
+r = await panggil(pesan, kasir({ nama: 'Budi' }), waiter.token);
+o = (await db.doc(`orders/${r.isi.id}`).get()).data()!;
+cekIni('kasir bungkus lunas dengan kembalian', r.kode === 200 && o.metode === 'ambil' && o.meja === undefined && o.namaPelanggan === 'Budi' && o.lunas === true && !!o.lunasAt && o.lunasOleh.uid === waiter.uid && o.uangDiterima === 50000 && o.kembalian === 50000 - o.total, o);
+cekIni('kasir membalas isi struk', r.isi.pesanan?.id === r.isi.id && r.isi.pesanan.kembalian === o.kembalian && r.isi.pesanan.lunas === true, r.isi);
+cekIni('kasir uang kurang ditolak', (await panggil(pesan, kasir({ diterima: 1000 }), waiter.token)).kode === 400);
+cekIni('kasir uang bukan angka ditolak', (await panggil(pesan, kasir({ diterima: '50000' }), waiter.token)).kode === 400);
+r = await panggil(pesan, kasir({ bayar: 'qris', diterima: undefined }), waiter.token);
+o = (await db.doc(`orders/${r.isi.id}`).get()).data()!;
+cekIni('kasir QRIS lunas tanpa kembalian', r.kode === 200 && o.bayar === 'qris' && o.lunas === true && o.kembalian === undefined, o);
+r = await panggil(pesan, kasir({ lunas: false }), waiter.token);
+o = (await db.doc(`orders/${r.isi.id}`).get()).data()!;
+cekIni('kasir bayar nanti belum lunas', r.kode === 200 && o.lunas === undefined && o.lunasAt === undefined && o.kembalian === undefined && o.namaPelanggan === 'Bungkus', o);
+r = await panggil(pesan, kasir({ diterima: 100000, items: [item({ jumlah: 1, besar: true })] }), waiter.token);
+o = (await db.doc(`orders/${r.isi.id}`).get()).data()!;
+cekIni('kasir ukuran Large menambah harga', r.kode === 200 && o.items[0].harga === 26000 && o.items[0].besar === true, o);
+const adminLibur = await buatStaf('adm@konco.app', 'admin', false);
+cekIni('admin boleh memakai kasir tanpa absen', (await panggil(pesan, kasir(), adminLibur.token)).kode === 200);
+cekIni('pelanggan tidak bisa membuat pesanan lunas', (await panggil(pesan, kasir(), u1.token)).kode === 403);
 await db.doc('settings/toko').update({ buka: false });
 cekIni('waiter memesan saat kedai tutup ditolak', (await panggil(pesan, meja(), waiter.token)).kode === 403);
 await db.doc('settings/toko').update({ buka: true });

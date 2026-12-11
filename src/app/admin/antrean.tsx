@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { Ikon } from '../../components/Ikon';
 import { KepalaStaf } from '../../components/KepalaStaf';
 import { useToast } from '../../components/Toast';
 import { Kartu, Kosong, Tekan } from '../../components/ui';
 import { getar } from '../../haptics';
-import { bunyi } from '../../lib/bunyi';
 import { jam, rupiah, tanggal } from '../../lib/format';
 import { useSekarang } from '../../lib/waktu';
 import { useSudahAbsen } from '../../store/absensi';
@@ -14,6 +13,8 @@ import { Peran, useAuth } from '../../store/auth';
 import { useMenu } from '../../store/menu';
 import { useStaf } from '../../store/staf';
 import { GalatApi } from '../../lib/api';
+import { cetakStruk } from '../../lib/struk';
+import { useToko } from '../../store/toko';
 import {
   Aktor,
   Pesanan,
@@ -320,6 +321,13 @@ function KartuAntrean({ o, sekarang, peran }: { o: Pesanan; sekarang: number; pe
             {o.kode ? ` · ${o.kode}` : ''}
           </Text>
         </View>
+        {Platform.OS === 'web' && !o.dibatalkan && (
+          <View style={{ flexDirection: 'row' }}>
+            <Pressable onPress={() => cetakStruk(o, useToko.getState().alamat)} style={[s.alasanChip, { borderColor: C.garis }]}>
+              <Text style={s.alasanTeks}>Cetak struk</Text>
+            </Pressable>
+          </View>
+        )}
         {o.lunas ? (
           <View style={{ flexDirection: 'row' }}>
             {o.dibatalkan ? (
@@ -414,7 +422,6 @@ export default function Antrean() {
   const peran = useAuth((st) => st.peran);
   const peranStaf = peran === 'pelanggan' ? 'barista' : peran;
   const daftar = usePesanan((st) => st.daftar);
-  const tampil = useToast((st) => st.tampil);
   const sekarang = useSekarang(true);
   const sudahAbsenSaya = useSudahAbsen();
 
@@ -444,19 +451,6 @@ export default function Antrean() {
         ),
     [daftar, filter, cari],
   );
-
-  // Pantauan: barista menunggu pesanan yang sudah boleh diracik; waiter menunggu yang siap diantar atau perlu cek meja.
-  const bolehDiracik = daftar.filter((o) => o.status === 'diterima' && !perluKonfirmasi(o)).length;
-  const dipantau = peran === 'waiter' ? jumlah.siap + jumlah.konfirmasi : peran === 'barista' ? bolehDiracik : jumlah.diterima;
-  const sebelumnya = useRef<number | null>(null);
-  useEffect(() => {
-    if (sebelumnya.current !== null && dipantau > sebelumnya.current) {
-      getar.selesai();
-      bunyi();
-      tampil(peran === 'waiter' ? 'Ada pesanan menunggu kamu!' : 'Pesanan baru masuk!');
-    }
-    sebelumnya.current = dipantau;
-  }, [dipantau, peran, tampil]);
 
   const judul = peran === 'waiter' ? 'Antar' : 'Antrean';
   const filterMerah: FilterId = peran === 'waiter' ? 'siap' : 'diterima';

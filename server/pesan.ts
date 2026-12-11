@@ -32,7 +32,7 @@ export async function bersihkanKadaluarsa(db: Firestore, uid: string) {
   }
 }
 
-export type HasilPesan = { id: string; total: number; redirectUrl?: string };
+export type HasilPesan = { id: string; total: number; redirectUrl?: string; pesanan?: Record<string, unknown> };
 
 // Pengaturan toko dan item yang harganya sudah dihitung ulang dari menu resmi.
 async function siapkanItem(db: Firestore, mentah: unknown) {
@@ -63,20 +63,31 @@ async function idBaru(db: Firestore) {
   return id;
 }
 
-// Pesanan yang diketik waiter di meja: harus staf yang sedang absen, bayar tunai, tanpa promo.
+// Pesanan yang diketik staf di kasir: di meja atau dibungkus, tanpa promo. Bisa langsung dicatat
+// lunas kalau uangnya diterima saat itu juga.
 async function buatPesananStaf(db: Firestore, user: Pengguna, body: Record<string, unknown>): Promise<HasilPesan> {
   const staf = await dataStaf(db, user.uid);
   if (!staf) throw galat('Hanya staf yang bisa memesankan', 403);
-  if (!staf.absen) throw galat('Absen masuk dulu di menu Absen', 403);
+  if (staf.role !== 'admin' && !staf.absen) throw galat('Absen masuk dulu di menu Absen', 403);
   const { toko, items, subtotal } = await siapkanItem(db, body.items);
+  const metode = body.metode === 'ambil' ? 'ambil' : 'meja';
   const meja = body.meja;
-  if (!(typeof meja === 'number' && Number.isInteger(meja) && meja >= 1 && meja <= toko.jumlahMeja)) throw galat('Nomor meja tidak sah');
+  if (metode === 'meja' && !(typeof meja === 'number' && Number.isInteger(meja) && meja >= 1 && meja <= toko.jumlahMeja)) throw galat('Nomor meja tidak sah');
   const total = subtotal + toko.layanan;
+  const bayar = body.bayar === 'qris' ? 'qris' : 'tunai';
+  const lunas = body.lunas === true;
+  let uang: { uangDiterima?: number; kembalian?: number } = {};
+  if (lunas && bayar === 'tunai') {
+    const d = body.diterima === undefined ? total : body.diterima;
+    if (typeof d !== 'number' || !Number.isInteger(d) || d < total || d > total + 10_000_000) throw galat('Uang diterima tidak sah');
+    uang = { uangDiterima: d, kembalian: d - total };
+  }
+  const aktor = { uid: user.uid, nama: staf.nama || user.nama || 'Staf', ...(staf.shift ? { shift: staf.shift } : {}) };
   const id = await idBaru(db);
   const sekarang = Date.now();
-  await db.doc(`orders/${id}`).create({
+  const pesanan = {
     uid: user.uid,
-    namaPelanggan: `Meja ${meja}`,
+    namaPelanggan: teks(body.nama, 40) || (metode === 'meja' ? `Meja ${meja}` : 'Bungkus'),
     telepon: '',
     items,
     subtotal,
@@ -84,21 +95,27 @@ async function buatPesananStaf(db: Firestore, user: Pengguna, body: Record<strin
     ongkir: 0,
     layanan: toko.layanan,
     total,
-    metode: 'meja',
-    meja,
-    alamat: `Meja ${meja}`,
+    metode,
+    ...(metode === 'meja' ? { meja: meja as number } : {}),
+    alamat: metode === 'meja' ? `Meja ${meja}` : 'Dibungkus',
     jadwal: JADWAL[0],
     jadwalAt: sekarang,
-    bayar: 'tunai',
+    bayar,
     catatan: teks(body.catatan, 200),
     status: 'diterima',
     poin: Math.floor(total / 1000),
     dibuat: sekarang,
-    waktu: FieldValue.serverTimestamp(),
     sumber: 'staf',
-    dibuatOleh: { uid: user.uid, nama: staf.nama || user.nama || 'Waiter', ...(staf.shift ? { shift: staf.shift } : {}) },
+    dibuatOleh: aktor,
+    ...uang,
+  };
+  await db.doc(`orders/${id}`).create({
+    ...pesanan,
+    waktu: FieldValue.serverTimestamp(),
+    ...(lunas ? { lunas: true, lunasOleh: aktor, lunasAt: FieldValue.serverTimestamp() } : {}),
   });
-  return { id, total };
+  // isi pesanan dikembalikan supaya kasir bisa langsung mencetak struk
+  return { id, total, pesanan: { ...pesanan, id, lunas } };
 }
 
 export async function buatPesananServer(

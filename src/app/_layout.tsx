@@ -1,4 +1,4 @@
-import { Stack } from 'expo-router';
+import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ToastHost } from '../components/Toast';
 import { firebaseSiap } from '../firebase';
 import { useSinkron } from '../lib/sinkron';
+import { ambilTujuan } from '../lib/tujuan';
 import { mulaiAuth, useAuth } from '../store/auth';
 import { C } from '../theme';
 
@@ -45,6 +46,12 @@ export default function RootLayout() {
   }, []);
   useSinkron();
 
+  useEffect(() => {
+    if (!user || peran !== 'pelanggan') return;
+    const t = ambilTujuan();
+    if (t) setTimeout(() => router.push(t), 0);
+  }, [user, peran]);
+
   if (!firebaseSiap) return <BelumSiap />;
   if (!siap) {
     return (
@@ -68,17 +75,20 @@ export default function RootLayout() {
           animation: 'slide_from_right',
         }}
       >
-        <Stack.Protected guard={!user}>
-          <Stack.Screen name="masuk" options={{ animation: 'fade' }} />
-        </Stack.Protected>
-        <Stack.Protected guard={pelanggan}>
+        {/* tamu dan pembeli boleh melihat menu; urutan ini membuat tamu mendarat di beranda */}
+        <Stack.Protected guard={!staf}>
           <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
           <Stack.Screen name="produk/[id]" />
           <Stack.Screen name="keranjang" />
+          <Stack.Screen name="racik" />
+        </Stack.Protected>
+        <Stack.Protected guard={pelanggan}>
           <Stack.Screen name="checkout" />
           <Stack.Screen name="pesanan/[id]" />
-          <Stack.Screen name="racik" />
           <Stack.Screen name="favorit" />
+        </Stack.Protected>
+        <Stack.Protected guard={!user}>
+          <Stack.Screen name="masuk" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={staf}>
           <Stack.Screen name="admin" options={{ animation: 'fade' }} />
