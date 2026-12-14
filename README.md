@@ -86,3 +86,7 @@ API tests are in `server/uji-api.mts`. They run against the Firebase emulators (
 ## Author
 
 **Kaka Anditya Pambayung** · [Portfolio](https://my-porto-kk.vercel.app) · [GitHub](https://github.com/geronimoeee)
+
+## Copyright
+
+© 2026 Kaka Anditya Pambayung. All rights reserved. The code is published to be viewed and studied; copying, modifying or redistributing it requires written permission. See [LICENSE](LICENSE). Third-party libraries keep their own licenses.
